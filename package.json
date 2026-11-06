@@ -1,0 +1,19 @@
+{
+  "name": "tracker",
+  "private": true,
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild", "workerd", "@swc/core", "sharp"]
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "dev:web": "pnpm --filter @ne0/web dev",
+    "dev:worker": "pnpm --filter @ne0/worker dev",
+    "deploy:worker": "pnpm --filter @ne0/worker deploy"
+  }
+}

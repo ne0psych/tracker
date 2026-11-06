@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tracker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  // PWA static hosting — SPA fallback for offline deep links (guide §4.1)
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  // Custom domain — zone bharathj.me lives in this (new) account only.
+  "routes": [{ "pattern": "tracker.bharathj.me", "custom_domain": true }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tracker-db",
+      "database_id": "7b762dbf-b4a4-4760-95eb-a0cb736afd49"
+    }
+  ],
+  "kv_namespaces": [
+    { "binding": "CACHE", "id": "b839eabf13ae4dceb5931a1fb66e5be5" },
+    { "binding": "RATE_LIMIT", "id": "12f5bf5bb45c44a2ad1a0a405de92423" }
+  ],
+  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "tracker-sync-blobs" }],
+  "observability": { "enabled": true }
+}

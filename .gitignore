@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dev-dist/
+.wrangler/
+coverage/
+playwright-report/
+test-results/
+
+# secrets
+.env
+.env.*
+!.env.example
+
+*.local
+.DS_Store
+Thumbs.db
