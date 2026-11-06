@@ -11,6 +11,6 @@
     "typecheck": "pnpm -r typecheck",
     "dev:web": "pnpm --filter @ne0/web dev",
     "dev:worker": "pnpm --filter @ne0/worker dev",
-    "deploy:worker": "pnpm --filter @ne0/worker deploy"
+    "deploy:worker": "pnpm --filter @ne0/worker run deploy"
   }
 }
