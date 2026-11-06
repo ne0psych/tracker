@@ -20,7 +20,15 @@ export interface PlanBlock {
   id: string;
   planId: string;
   kind: string;
-  date?: string;
+  /** null = daily template block; otherwise a specific `yyyy-MM-dd`. */
+  date?: string | null;
+  title: string;
+  /** minutes from midnight */
+  startMinutes: number;
+  durationMinutes: number;
+  done: boolean;
+  /** 15-minute minimum session (R-03) — +7 instead of +10. */
+  minimal: boolean;
   [k: string]: unknown;
 }
 export interface PlanLab {
@@ -37,6 +45,8 @@ export interface PlanMilestone {
   date?: string;
   done: boolean;
   orderIndex: number;
+  /** Career/Health track colour coding (S04 overview). */
+  trackKey?: "career" | "health" | "personal";
 }
 export interface PlanTopic {
   id: string;

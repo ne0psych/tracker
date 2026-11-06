@@ -6,6 +6,11 @@ import { db } from "./db/db.js";
 import Home from "./routes/Home.js";
 import Onboarding from "./routes/Onboarding.js";
 import Stub from "./routes/Stub.js";
+import Today from "./routes/Today.js";
+import Plans from "./routes/Plans.js";
+import PlanDetail from "./routes/PlanDetail.js";
+import Habits from "./routes/Habits.js";
+import HabitDetail from "./routes/HabitDetail.js";
 
 const TABS: NavTab[] = [
   { key: "home", label: "Home", icon: "home", href: "/" },
@@ -80,11 +85,21 @@ export default function App() {
           path="/"
           element={onboardingDone ? <Home /> : <Navigate to="/onboarding" replace />}
         />
-        {/* Phase 1+ routes land here; every deep link resolves offline (shell served by SW) */}
-        <Route path="/today" element={<Stub title="Today" phase={1} icon="calendar" />} />
-        <Route path="/plans" element={<Stub title="Plans" phase={1} icon="flag" />} />
-        <Route path="/habits" element={<Stub title="Habits" phase={1} icon="refresh" />} />
+        {/* Phase 1 core loops are live; remaining screens land phase by phase */}
+        <Route path="/today" element={<Today />} />
+        <Route path="/plans" element={<Plans />} />
+        <Route path="/plans/:planId" element={<PlanDetail />} />
+        <Route path="/plans/:planId/edit" element={<Plans />} />
+        <Route path="/habits" element={<Habits />} />
+        <Route path="/habits/:habitId" element={<HabitDetail />} />
         <Route path="/more" element={<Stub title="More" phase={1} icon="more" />} />
+        <Route path="/journal" element={<Stub title="Journal" phase={2} icon="calendar" />} />
+        <Route path="/notes" element={<Stub title="Notes" phase={2} icon="edit" />} />
+        <Route path="/later" element={<Stub title="Later list" phase={2} icon="lightbulb" />} />
+        <Route path="/focus" element={<Stub title="Focus" phase={4} icon="play" />} />
+        <Route path="/streak" element={<Stub title="Day streak" phase={3} icon="flame" />} />
+        <Route path="/insights" element={<Stub title="Insights" phase={3} icon="bolt" />} />
+        <Route path="/review" element={<Stub title="Weekly review" phase={3} icon="calendar" />} />
         <Route path="/bounty" element={<Stub title="Bounty tracker" phase={5.5} icon="bug" />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

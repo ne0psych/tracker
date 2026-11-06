@@ -1,13 +1,22 @@
 /**
- * S02 — Home (Phase 0 skeleton). The 12-widget grid, user-ordered in Phase 1.
- * Widgets read only from the domain layer + Dexie (P7): the streak card runs
- * the real §7.1 engine over stored history.
+ * S02 — Home: the 12-widget responsive grid (1 col phone → 2 ≥768 → 3 ≥1280).
+ * Widget order/visibility come from the dashboard store (Settings, Phase 4).
  */
 
-import { useEffect, useState } from "react";
-import { computeStreak, DEFAULT_STREAK_SETTINGS, toDateKey, EMPTY_DAY } from "@ne0/domain";
-import { Card, Ring, SectionHeader, StreakBadge, Chip } from "@ne0/neo-ui";
+import { useCallback, useEffect, useState, type JSX } from "react";
+import { computeStreak, humanWeekRange, isoWeekKey, toDateKey } from "@ne0/domain";
 import { db } from "../db/db.js";
+import { blocksForDate, habitsDueOn, tasksForDate, activePlans, upcomingMilestones } from "../data/queries.js";
+import { loadStreakSettings, todayProgress } from "../data/points.js";
+import { setHabitLog, toggleTask } from "../data/tasks.js";
+import {
+  ActivePlansWidget, CompletionWidget, FocusWidget, GreetingWidget, HabitsDueWidget,
+  LaterWidget, MilestonesWidget, QuickCaptureWidget, ReviewStatusWidget, ScheduleWidget,
+  StreakWidget, TasksWidget,
+} from "../components/widgets.js";
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -17,29 +26,79 @@ function greeting(): string {
   return "Good evening";
 }
 
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export default function Home(): JSX.Element {
+  const [data, setData] = useState<{
+    streak: { current: number; best: number; freezesInStock: number };
+    points: { points: number; goal: number };
+    blocks: Awaited<ReturnType<typeof blocksForDate>>;
+    tasks: Awaited<ReturnType<typeof tasksForDate>>;
+    habits: Awaited<ReturnType<typeof habitsDueOn>>;
+    loggedIds: Set<string>;
+    plans: Awaited<ReturnType<typeof activePlans>>;
+    milestones: Awaited<ReturnType<typeof upcomingMilestones>>;
+    parked: { id: string; text: string }[];
+    reviewCompletedAt?: number;
+    focusMinutes: number;
+    overdue: number;
+  } | null>(null);
 
-export default function Home() {
-  const [streak, setStreak] = useState<number>(0);
-  const [best, setBest] = useState<number>(0);
-  const now = new Date();
-  const today = toDateKey(now);
+  const today = toDateKey(new Date());
 
-  useEffect(() => {
-    (async () => {
-      const history = await db.streakDays.toArray();
-      const r = computeStreak(
-        history.map((d) => ({ date: d.date, points: d.points })),
-        DEFAULT_STREAK_SETTINGS,
-        today,
-      );
-      setStreak(r.current);
-      setBest(r.best);
-    })().catch(() => {});
+  const refresh = useCallback(async () => {
+    const dayStart = new Date(`${today}T00:00:00`);
+    const dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayEnd.getDate() + 1);
+
+    const [settings, history, points, blocks, tasks, habits, logs, plans, milestones, parked, review, focusToday] =
+      await Promise.all([
+        loadStreakSettings(),
+        db.streakDays.toArray(),
+        todayProgress(),
+        blocksForDate(today),
+        tasksForDate(today),
+        habitsDueOn(today),
+        db.habitLogs.where("date").equals(today).toArray(),
+        activePlans(),
+        upcomingMilestones(today),
+        db.parkedIdeas.orderBy("createdAt").reverse().limit(3).toArray(),
+        db.reviews.get(isoWeekKey(today)),
+        db.focusSessions.where("startAt").between(dayStart.getTime(), dayEnd.getTime()).toArray(),
+      ]);
+
+    const streak = computeStreak(
+      history.map((d) => ({ date: d.date, points: d.points })),
+      settings,
+      today,
+    );
+    const overdue = (await db.tasks.toArray()).filter((t) => !t.done && t.date && t.date < today).length;
+
+    setData({
+      streak: { current: streak.current, best: streak.best, freezesInStock: streak.freezesInStock },
+      points,
+      blocks,
+      tasks,
+      habits,
+      loggedIds: new Set(logs.map((l) => l.habitId)),
+      plans,
+      milestones,
+      parked: parked.map((p) => ({ id: p.id, text: p.text })),
+      reviewCompletedAt: review?.completedAt,
+      focusMinutes: focusToday.filter((s) => s.state === "completed").reduce((n, s) => n + (s.actualMinutes ?? 0), 0),
+      overdue,
+    });
   }, [today]);
 
-  const dateLabel = `${WEEKDAYS[now.getDay()]}, ${MONTHS[now.getMonth()]} ${now.getDate()}`;
+  useEffect(() => {
+    refresh().catch(() => {});
+  }, [refresh]);
+
+  if (!data) return <div className="neo-screen" />;
+
+  const now = new Date();
+  const overdue = data.overdue;
+  const doneBlocks = data.blocks.filter((b) => b.done).length;
+  const doneTasks = data.tasks.filter((t) => t.done).length;
+  const doneHabits = data.habits.filter((h) => data.loggedIds.has(h.id)).length;
 
   return (
     <div className="neo-screen">
@@ -48,41 +107,43 @@ export default function Home() {
         <h1 className="neo-topbar__title" style={{ margin: 0 }}>Ne0</h1>
       </header>
       <div className="neo-content">
-        <Card>
-          <p className="neo-mono-label" style={{ margin: "0 0 var(--sp-xs)" }}>{dateLabel}</p>
-          <h2 className="neo-section" style={{ margin: 0 }}>{greeting()}</h2>
-          <p className="neo-mono-body" style={{ margin: "var(--sp-xs) 0 0" }}>Today · no template · now {String(now.getHours()).padStart(2, "0")}:{String(now.getMinutes()).padStart(2, "0")}</p>
-        </Card>
-
-        <Card onClick={undefined}>
-          <SectionHeader title="Day streak" />
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--sp-l)", marginTop: "var(--sp-m)" }}>
-            <StreakBadge count={streak} size={40} />
-            <div style={{ display: "grid" }}>
-              <span className="neo-title" style={{ fontSize: 40, lineHeight: "44px" }}>{streak}</span>
-              <span className="neo-mono-body">day streak · Best {best}</span>
-            </div>
-            <div style={{ marginInlineStart: "auto" }}>
-              <Ring size={64} stroke={10} progress={0} center={<span className="neo-mono-body">0%</span>} />
-            </div>
-          </div>
-          <p className="neo-list-row__subtitle" style={{ margin: "var(--sp-m) 0 0" }}>
-            Keep it going — points land as you complete blocks, habits, tasks, focus and journal
-            entries. Widgets arrive screen by screen through Phase 1.
-          </p>
-        </Card>
-
-        <Card inset>
-          <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap" }}>
-            <Chip label="Phase 0 · shell" icon="check" />
-            <Chip label="Offline-first" icon="wifiOff" />
-            <Chip label="Local data only" icon="lock" />
-          </div>
-        </Card>
+        <div className="neo-widget-grid">
+          <GreetingWidget
+            dateLabel={`${WEEKDAYS[now.getDay()]}, ${MONTHS[now.getMonth()]} ${now.getDate()}`}
+            greeting={greeting()}
+            nowLabel={`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`}
+          />
+          <StreakWidget
+            count={data.streak.current}
+            best={data.streak.best}
+            freezes={data.streak.freezesInStock}
+            points={data.points.points}
+            goal={data.points.goal}
+          />
+          <CompletionWidget
+            blocks={data.blocks.length ? doneBlocks / data.blocks.length : 0}
+            tasks={data.tasks.length ? doneTasks / data.tasks.length : 0}
+            habits={data.habits.length ? doneHabits / data.habits.length : 0}
+            overdue={overdue}
+          />
+          <ActivePlansWidget plans={data.plans} />
+          <MilestonesWidget milestones={data.milestones} />
+          <ScheduleWidget blocks={data.blocks} />
+          <TasksWidget tasks={data.tasks} onToggle={async (t) => { await toggleTask(t); refresh(); }} />
+          <HabitsDueWidget
+            habits={data.habits}
+            logged={data.loggedIds}
+            onToggle={async (h) => {
+              await setHabitLog(h.id, today, data.loggedIds.has(h.id) ? null : 2);
+              refresh();
+            }}
+          />
+          <FocusWidget todayMinutes={data.focusMinutes} />
+          <QuickCaptureWidget />
+          <ReviewStatusWidget completedAt={data.reviewCompletedAt} weekLabel={humanWeekRange(isoWeekKey(today))} />
+          <LaterWidget ideas={data.parked} />
+        </div>
       </div>
     </div>
   );
 }
-
-// Re-exported for the upcoming widget port (Phase 1) — keeps EMPTY_DAY import tied to domain usage.
-export { EMPTY_DAY };

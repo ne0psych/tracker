@@ -37,6 +37,100 @@
   }
 }
 
+/* Sheet / modal (S04+, §10) */
+.neo-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 50;
+}
+.neo-sheet {
+  background: var(--surface);
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  width: 100%;
+  max-width: 600px;
+  max-height: 88dvh;
+  overflow-y: auto;
+  padding: var(--sp-l) var(--sp-xl) calc(var(--sp-x3) + env(safe-area-inset-bottom, 0px));
+  animation: neo-sheet-in var(--motion-sheet);
+}
+@media (min-width: 600px) {
+  .neo-scrim {
+    align-items: center;
+  }
+  .neo-sheet {
+    border-radius: var(--radius-sheet);
+    max-width: 480px;
+  }
+}
+@keyframes neo-sheet-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+.neo-sheet__handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--outline);
+  margin: 0 auto var(--sp-m);
+}
+
+/* Track colours (S07) */
+.track-disc {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.track-swatch {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+.track-swatch--selected {
+  border-color: var(--text);
+}
+.track-slate { background: #475569; }
+.track-green { background: #1b7a43; }
+.track-blue { background: #1e5fbf; }
+.track-purple { background: #7c3aed; }
+.track-amber { background: #9a5b00; }
+.track-pink { background: #db2777; }
+.track-orange { background: #ea580c; }
+
+/* Weekday circles (S07/S22) */
+.weekday-circle {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--outline-strong);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-weight: 700;
+  cursor: pointer;
+}
+.weekday-circle--on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
 /* Onboarding (S01) */
 .neo-onboarding {
   min-height: 100dvh;
