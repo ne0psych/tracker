@@ -10,9 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # pnpm version is read from the packageManager field in package.json
       - uses: pnpm/action-setup@v4
-        with:
-          version: 12
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -24,8 +23,8 @@ jobs:
       - run: pnpm --filter @ne0/worker typecheck
 
   # Deploys only from main, only after tests pass. The `production`
-  # environment on GitHub must be created with required reviewers
-  # (manual approval gate — no auto-provisioning).
+  # environment gates this job (add required reviewers in repo settings
+  # for a manual approval step).
   deploy:
     needs: test
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
@@ -34,8 +33,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 12
       - uses: actions/setup-node@v4
         with:
           node-version: 24
