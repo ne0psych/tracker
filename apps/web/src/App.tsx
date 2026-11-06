@@ -18,6 +18,9 @@ import Pages, { PageDetail } from "./routes/Pages.js";
 import Trackers, { TrackerDetail } from "./routes/Trackers.js";
 import Goals from "./routes/Goals.js";
 import More from "./routes/More.js";
+import Review from "./routes/Review.js";
+import Insights from "./routes/Insights.js";
+import Streak from "./routes/Streak.js";
 
 const TABS: NavTab[] = [
   { key: "home", label: "Home", icon: "home", href: "/" },
@@ -109,11 +112,12 @@ export default function App() {
         <Route path="/trackers" element={<Trackers />} />
         <Route path="/trackers/:trackerId" element={<TrackerDetail />} />
         <Route path="/goals" element={<Goals />} />
-        {/* Phase 3+ stubs */}
+        {/* Phase 3 — review & insights */}
+        <Route path="/streak" element={<Streak />} />
+        <Route path="/insights" element={<Insights />} />
+        <Route path="/review" element={<Review />} />
+        {/* Phase 4+ stubs */}
         <Route path="/focus" element={<Stub title="Focus" phase={4} icon="play" />} />
-        <Route path="/streak" element={<Stub title="Day streak" phase={3} icon="flame" />} />
-        <Route path="/insights" element={<Stub title="Insights" phase={3} icon="bolt" />} />
-        <Route path="/review" element={<Stub title="Weekly review" phase={3} icon="calendar" />} />
         <Route path="/library" element={<Stub title="Library" phase={4} icon="download" />} />
         <Route path="/search" element={<Stub title="Search" phase={4} icon="search" />} />
         <Route path="/reminders" element={<Stub title="Reminders" phase={4} icon="bell" />} />
