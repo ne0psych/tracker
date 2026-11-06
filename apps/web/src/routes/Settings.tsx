@@ -14,6 +14,8 @@ import { ACCENTS, useTheme, type AccentKey, type Density, type ThemeMode } from 
 import { useDashboard, widgetLabel } from "../state/dashboard.js";
 import { exportBackup, triggerDownload } from "../data/backup.js";
 import { db } from "../db/db.js";
+import { useVault } from "../state/vault.js";
+import { disableSync, enableSync, isSyncEnabled, manifest, pull, push } from "../data/sync.js";
 import { Sheet } from "../components/bits.js";
 
 const THEMES: { key: ThemeMode; label: string; bg: string; fg: string }[] = [
@@ -191,14 +193,24 @@ export default function Settings(): JSX.Element {
           <h2 className="neo-mono-label" style={{ marginTop: 0 }}>SECURITY</h2>
           <SwitchRow
             title="App lock"
-            helper={appLock ? "Lock screen active (WebAuthn unlock — Phase 5)." : "Require unlock when returning to the app."}
+            helper={appLock ? "Lock screen active — unlock with this device's screen lock." : "Require unlock when returning to the app (uses WebAuthn platform auth)."}
             checked={appLock}
             onChange={async (v) => {
+              if (v) {
+                const { testPlatformAuth } = await import("../routes/Lock.js");
+                const ok = await testPlatformAuth();
+                if (!ok) {
+                  alert("This device doesn't have a screen lock set up (or WebAuthn is unavailable). App lock can't be enabled.");
+                  return;
+                }
+              }
               setAppLock(v);
               await db.meta.put({ key: "appLock", value: v ? "1" : "0" });
             }}
           />
         </section>
+
+        <VaultSyncSection />
 
         <section className="neo-card">
           <h2 className="neo-mono-label" style={{ marginTop: 0 }}>STREAK</h2>
@@ -284,3 +296,121 @@ function useWeekStart(): number | null {
   return v;
 }
 void useWeekStart;
+
+/** Vault (§8.1) + optional E2EE sync (§8.3). Server stores ciphertext only. */
+function VaultSyncSection(): JSX.Element {
+  const vault = useVault();
+  const [pass, setPass] = useState("");
+  const [confirmPass, setConfirmPass] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [syncOn, setSyncOn] = useState(false);
+  const [devices, setDevices] = useState<{ device_id: string; updated_at: number; size: number }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  const refreshSync = useCallback(async () => {
+    try {
+      setSyncOn(await isSyncEnabled());
+      if (useVault.getState().dek && (await isSyncEnabled())) setDevices(await manifest());
+    } catch {
+      setDevices([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    vault.init();
+    refreshSync();
+  }, [vault, refreshSync]);
+
+  return (
+    <section className="neo-card" style={{ display: "grid", gap: "var(--sp-m)" }}>
+      <h2 className="neo-mono-label" style={{ margin: 0 }}>VAULT & SYNC</h2>
+      {!vault.hasBlob ? (
+        <>
+          <p className="neo-list-row__subtitle" style={{ margin: 0 }}>
+            The vault encrypts platform tokens and sync credentials with AES-256-GCM under a
+            passphrase-derived key (Argon2id). Optional — device-level protection otherwise.
+          </p>
+          <input className="neo-field__input" type="password" placeholder="Vault passphrase (8+ chars)" aria-label="Vault passphrase" value={pass} onChange={(e) => setPass(e.target.value)} />
+          <input className="neo-field__input" type="password" placeholder="Confirm passphrase" aria-label="Confirm passphrase" value={confirmPass} onChange={(e) => setConfirmPass(e.target.value)} />
+          {error && <Callout kind="danger">{error}</Callout>}
+          <Button label="Create vault" fullWidth disabled={pass.length < 8 || pass !== confirmPass} onClick={async () => {
+            setError(null);
+            try {
+              await vault.setup(pass);
+              setPass("");
+              setConfirmPass("");
+            } catch (e) {
+              setError(e instanceof Error ? e.message : "Could not create the vault.");
+            }
+          }} />
+        </>
+      ) : vault.dek === null ? (
+        <>
+          <Callout kind="neutral">Vault is locked. Unlock to use bounty tokens or sync.</Callout>
+          <input className="neo-field__input" type="password" placeholder="Vault passphrase" aria-label="Vault passphrase" value={pass} onChange={(e) => setPass(e.target.value)} onKeyDown={(e) => e.key === "Enter" && vault.unlock(pass).then((ok) => !ok && setError("Wrong passphrase"))} />
+          {error && <Callout kind="danger">{error}</Callout>}
+          <Button label="Unlock" fullWidth onClick={async () => {
+            setError(null);
+            const ok = await vault.unlock(pass);
+            if (!ok) setError("Wrong passphrase");
+            else setPass("");
+          }} />
+        </>
+      ) : (
+        <p className="neo-list-row__subtitle" style={{ margin: 0 }}>Vault unlocked — it auto-locks after 5 minutes in the background.</p>
+      )}
+
+      <div style={{ borderTop: "1px solid var(--outline)", paddingTop: "var(--sp-m)", display: "grid", gap: "var(--sp-m)" }}>
+        <h2 className="neo-mono-label" style={{ margin: 0 }}>ENCRYPTED SYNC</h2>
+        {!syncOn ? (
+          <>
+            <p className="neo-list-row__subtitle" style={{ margin: 0 }}>
+              Push an encrypted snapshot of your data and pull it on another device. The server stores only ciphertext.
+            </p>
+            <Button variant="secondary" label="Enable sync" fullWidth disabled={vault.dek === null || busy} onClick={async () => {
+              setBusy(true);
+              setError(null);
+              try {
+                await enableSync();
+                await refreshSync();
+                setNote("Sync enabled and first snapshot pushed.");
+              } catch (e) {
+                setError(e instanceof Error ? e.message : "Could not enable sync.");
+              } finally {
+                setBusy(false);
+              }
+            }} />
+          </>
+        ) : (
+          <>
+            {devices.map((d) => (
+              <div key={d.device_id} className="neo-list-row" style={{ cursor: "default", minHeight: 44 }}>
+                <div className="neo-list-row__body">
+                  <span className="neo-list-row__title" style={{ fontFamily: "var(--font-mono)" }}>{d.device_id}</span>
+                  <span className="neo-mono-body">{new Date(d.updated_at).toLocaleString()} · {(d.size / 1024).toFixed(0)} KB</span>
+                </div>
+              </div>
+            ))}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
+              <Button compact variant="secondary" label="Push now" disabled={busy} onClick={async () => {
+                setBusy(true);
+                try { await push(); setNote("Pushed."); } catch (e) { setError(e instanceof Error ? e.message : "Push failed."); } finally { setBusy(false); }
+              }} />
+              <Button compact variant="secondary" label="Pull & merge" disabled={busy} onClick={async () => {
+                setBusy(true);
+                try { const r = await pull(); setNote(`Merged ${r.merged} device snapshot(s).`); } catch (e) { setError(e instanceof Error ? e.message : "Pull failed."); } finally { setBusy(false); }
+              }} />
+            </div>
+            <Button compact variant="danger" label="Disable sync & revoke token" disabled={busy} onClick={async () => {
+              setBusy(true);
+              try { await disableSync(); await refreshSync(); } finally { setBusy(false); }
+            }} />
+          </>
+        )}
+        {note && <Callout kind="info">{note}</Callout>}
+        {error && <Callout kind="danger">{error}</Callout>}
+      </div>
+    </section>
+  );
+}

@@ -30,6 +30,7 @@ import Prompts from "./routes/Prompts.js";
 import Settings from "./routes/Settings.js";
 import About from "./routes/About.js";
 import Library from "./routes/Library.js";
+import LockScreen, { isUnlocked, markLocked } from "./routes/Lock.js";
 
 const TABS: NavTab[] = [
   { key: "home", label: "Home", icon: "home", href: "/" },
@@ -85,13 +86,35 @@ function UpdateBanner() {
 
 export default function App() {
   const [onboardingDone, setOnboardingDone] = useState<boolean | null>(null);
+  const [locked, setLocked] = useState(false);
   const { pathname } = useLocation();
 
   useEffect(() => {
-    db.meta.get("onboardingDone").then((row) => setOnboardingDone(row !== undefined));
+    (async () => {
+      const [appLockRow, onboardingRow] = await Promise.all([
+        db.meta.get("appLock"),
+        db.meta.get("onboardingDone"),
+      ]);
+      setOnboardingDone(onboardingRow !== undefined);
+      // Lock gate: cold start with App lock on and no session unlock.
+      if (appLockRow?.value === "1" && !isUnlocked()) setLocked(true);
+    })();
+
+    // Re-lock on return from background (§S01 lock state).
+    const onVis = () => {
+      if (document.visibilityState !== "hidden") return;
+      markLocked();
+      void db.meta.get("appLock").then((row) => {
+        if (row?.value === "1") setLocked(true);
+      });
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
   if (onboardingDone === null) return null;
+  // Lock gate renders ZERO user data (QA item 12).
+  if (locked && onboardingDone) return <LockScreen onUnlock={() => setLocked(false)} />;
 
   return (
     <>

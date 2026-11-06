@@ -4,13 +4,14 @@
  * - Static: PWA shell via Workers Static Assets, SPA fallback, §12 headers.
  * - /healthz: deployment probe.
  * - /v1/bounty/proxy/*: stateless, allowlisted, rate-limited passthrough (S28).
- * - /v1/sync/*: E2EE sync — Phase 5 (stubs until then).
+ * - /v1/sync/*: E2EE blob sync BFF (§8.3) — server stores ciphertext only.
  */
 
 import { Hono } from "hono";
 import type { Env } from "./env.js";
 import { securityHeaders } from "./headers.js";
 import { bountyProxy } from "./bounty-proxy.js";
+import { syncApi } from "./sync.js";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -24,9 +25,7 @@ app.get("/healthz", (c) =>
 );
 
 app.route("/v1/bounty/proxy", bountyProxy);
-
-app.post("/v1/sync/*", (c) => c.json({ error: "not_implemented", phase: 5 }, 501));
-app.get("/v1/sync/*", (c) => c.json({ error: "not_implemented", phase: 5 }, 501));
+app.route("/v1/sync", syncApi);
 
 app.notFound(async (c) => {
   // Non-API routes fall through to static assets (SPA fallback → index.html).
