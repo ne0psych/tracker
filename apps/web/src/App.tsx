@@ -31,6 +31,9 @@ import Settings from "./routes/Settings.js";
 import About from "./routes/About.js";
 import Library from "./routes/Library.js";
 import LockScreen, { isUnlocked, markLocked } from "./routes/Lock.js";
+import Bounty from "./routes/Bounty.js";
+import BountyDetail from "./routes/BountyDetail.js";
+import BountyConnections from "./routes/BountyConnections.js";
 
 const TABS: NavTab[] = [
   { key: "home", label: "Home", icon: "home", href: "/" },
@@ -158,7 +161,10 @@ export default function App() {
         <Route path="/settings" element={<Settings />} />
         <Route path="/about" element={<About />} />
         <Route path="/library" element={<Library />} />
-        <Route path="/bounty" element={<Stub title="Bounty tracker" phase={5.5} icon="bug" />} />
+        {/* Phase 5.5 — bounty tracker (S28) */}
+        <Route path="/bounty" element={<Bounty />} />
+        <Route path="/bounty/connections" element={<BountyConnections />} />
+        <Route path="/bounty/:reportId" element={<BountyDetail />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       {onboardingDone && <BottomNav tabs={TABS} active={TAB_KEYS[pathname] ?? "home"} />}

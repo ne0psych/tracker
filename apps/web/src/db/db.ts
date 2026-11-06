@@ -266,15 +266,25 @@ export type BountyPlatform =
   | "buck4bug"
   | "ghsa"
   | "custom";
+export type BountySeverity = "critical" | "high" | "medium" | "low" | "info";
+export type BountyStatus =
+  | "new"
+  | "triaged"
+  | "in_progress"
+  | "resolved"
+  | "duplicate"
+  | "informative"
+  | "not_applicable"
+  | "spam";
 export interface BountyReport {
   id: string;
   platform: BountyPlatform;
   reportRef: string;
   url?: string;
   title: string;
-  severity: "critical" | "high" | "medium" | "low" | "info";
+  severity: BountySeverity;
   rawSeverity?: string;
-  status: "new" | "triaged" | "in_progress" | "resolved" | "duplicate" | "informative" | "not_applicable" | "spam";
+  status: BountyStatus;
   statusRaw?: string;
   bountyAmount?: number;
   currency?: string;
