@@ -1,3 +1,13 @@
 packages:
   - "apps/*"
   - "packages/*"
+
+# pnpm 11+ blocks dependency build scripts by default and reads approvals from
+# this `allowBuilds` map (legacy onlyBuiltDependencies lists are ignored).
+# esbuild/workerd binaries ship via platform optional-deps; their postinstall
+# is a harmless fallback. @swc/core and sharp genuinely need their builds.
+allowBuilds:
+  esbuild: true
+  workerd: true
+  "@swc/core": true
+  sharp: true
