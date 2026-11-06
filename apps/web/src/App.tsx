@@ -1,57 +1,45 @@
-import { useEffect, useState } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { useRegisterSW } from "virtual:pwa-register/react";
-import { BottomNav, type NavTab } from "@ne0/neo-ui";
 import { db } from "./db/db.js";
 import Home from "./routes/Home.js";
 import Onboarding from "./routes/Onboarding.js";
-import Stub from "./routes/Stub.js";
 import Today from "./routes/Today.js";
-import Plans from "./routes/Plans.js";
-import PlanDetail from "./routes/PlanDetail.js";
-import Habits from "./routes/Habits.js";
-import HabitDetail from "./routes/HabitDetail.js";
-import Journal from "./routes/Journal.js";
-import Notes from "./routes/Notes.js";
-import Later from "./routes/Later.js";
-import Pages, { PageDetail } from "./routes/Pages.js";
-import Trackers, { TrackerDetail } from "./routes/Trackers.js";
-import Goals from "./routes/Goals.js";
-import More from "./routes/More.js";
-import Review from "./routes/Review.js";
-import Insights from "./routes/Insights.js";
-import Streak from "./routes/Streak.js";
-import Focus from "./routes/Focus.js";
-import Reminders from "./routes/Reminders.js";
-import Search from "./routes/Search.js";
-import Backup from "./routes/Backup.js";
-import Import from "./routes/Import.js";
-import Prompts from "./routes/Prompts.js";
-import Settings from "./routes/Settings.js";
-import About from "./routes/About.js";
-import Library from "./routes/Library.js";
 import LockScreen, { isUnlocked, markLocked } from "./routes/Lock.js";
-import Bounty from "./routes/Bounty.js";
-import BountyDetail from "./routes/BountyDetail.js";
-import BountyConnections from "./routes/BountyConnections.js";
+import ResponsiveNav from "./components/ResponsiveNav.js";
 
-const TABS: NavTab[] = [
-  { key: "home", label: "Home", icon: "home", href: "/" },
-  { key: "today", label: "Today", icon: "check", href: "/today" },
-  { key: "plans", label: "Plans", icon: "flag", href: "/plans" },
-  { key: "habits", label: "Habits", icon: "refresh", href: "/habits" },
-  { key: "more", label: "More", icon: "more", href: "/more" },
-];
+// Route-level code splitting (§15 Phase 6 perf budget): Home/Onboarding/Today
+// stay eager; everything else loads on demand (TTI budget: mid-tier Android).
+const Plans = lazy(() => import("./routes/Plans.js"));
+const PlanDetail = lazy(() => import("./routes/PlanDetail.js"));
+const Habits = lazy(() => import("./routes/Habits.js"));
+const HabitDetail = lazy(() => import("./routes/HabitDetail.js"));
+const More = lazy(() => import("./routes/More.js"));
+const Journal = lazy(() => import("./routes/Journal.js"));
+const Notes = lazy(() => import("./routes/Notes.js"));
+const Later = lazy(() => import("./routes/Later.js"));
+const Pages = lazy(() => import("./routes/Pages.js"));
+const PageDetail = lazy(() => import("./routes/Pages.js").then((m) => ({ default: m.PageDetail })));
+const Trackers = lazy(() => import("./routes/Trackers.js"));
+const TrackerDetail = lazy(() => import("./routes/Trackers.js").then((m) => ({ default: m.TrackerDetail })));
+const Goals = lazy(() => import("./routes/Goals.js"));
+const Review = lazy(() => import("./routes/Review.js"));
+const Insights = lazy(() => import("./routes/Insights.js"));
+const Streak = lazy(() => import("./routes/Streak.js"));
+const Focus = lazy(() => import("./routes/Focus.js"));
+const Reminders = lazy(() => import("./routes/Reminders.js"));
+const Search = lazy(() => import("./routes/Search.js"));
+const Backup = lazy(() => import("./routes/Backup.js"));
+const Import = lazy(() => import("./routes/Import.js"));
+const Prompts = lazy(() => import("./routes/Prompts.js"));
+const Settings = lazy(() => import("./routes/Settings.js"));
+const About = lazy(() => import("./routes/About.js"));
+const Library = lazy(() => import("./routes/Library.js"));
+const Bounty = lazy(() => import("./routes/Bounty.js"));
+const BountyDetail = lazy(() => import("./routes/BountyDetail.js"));
+const BountyConnections = lazy(() => import("./routes/BountyConnections.js"));
 
-const TAB_KEYS: Record<string, string> = {
-  "/": "home",
-  "/today": "today",
-  "/plans": "plans",
-  "/habits": "habits",
-  "/more": "more",
-};
-
-/** SW update flow (§9.4): explicit reload prompt, never auto-reload. */
+/** SW update flow (§9.4): explicit reload prompt, never auto-reload mid-session. */
 function UpdateBanner() {
   const { offlineReady, needRefresh, updateServiceWorker } = useRegisterSW();
   if (!(offlineReady || needRefresh)) return null;
@@ -90,7 +78,6 @@ function UpdateBanner() {
 export default function App() {
   const [onboardingDone, setOnboardingDone] = useState<boolean | null>(null);
   const [locked, setLocked] = useState(false);
-  const { pathname } = useLocation();
 
   useEffect(() => {
     (async () => {
@@ -121,7 +108,9 @@ export default function App() {
 
   return (
     <>
-      <Routes>
+      {onboardingDone && <ResponsiveNav />}
+      <div className="neo-main">
+        <Routes>
         <Route
           path="/onboarding"
           element={onboardingDone ? <Navigate to="/" replace /> : <Onboarding onDone={() => setOnboardingDone(true)} />}
@@ -130,44 +119,44 @@ export default function App() {
           path="/"
           element={onboardingDone ? <Home /> : <Navigate to="/onboarding" replace />}
         />
-        {/* Phase 1 core loops are live; remaining screens land phase by phase */}
+        {/* Phase 1 — core loops */}
         <Route path="/today" element={<Today />} />
-        <Route path="/plans" element={<Plans />} />
-        <Route path="/plans/:planId" element={<PlanDetail />} />
-        <Route path="/plans/:planId/edit" element={<Plans />} />
-        <Route path="/habits" element={<Habits />} />
-        <Route path="/habits/:habitId" element={<HabitDetail />} />
-        <Route path="/more" element={<More />} />
+        <Route path="/plans" element={<Suspense fallback={null}><Plans /></Suspense>} />
+        <Route path="/plans/:planId" element={<Suspense fallback={null}><PlanDetail /></Suspense>} />
+        <Route path="/plans/:planId/edit" element={<Suspense fallback={null}><Plans /></Suspense>} />
+        <Route path="/habits" element={<Suspense fallback={null}><Habits /></Suspense>} />
+        <Route path="/habits/:habitId" element={<Suspense fallback={null}><HabitDetail /></Suspense>} />
+        <Route path="/more" element={<Suspense fallback={null}><More /></Suspense>} />
         {/* Phase 2 — capture & knowledge */}
-        <Route path="/journal" element={<Journal />} />
-        <Route path="/notes" element={<Notes />} />
-        <Route path="/later" element={<Later />} />
-        <Route path="/pages" element={<Pages />} />
-        <Route path="/pages/:pageId" element={<PageDetail />} />
-        <Route path="/trackers" element={<Trackers />} />
-        <Route path="/trackers/:trackerId" element={<TrackerDetail />} />
-        <Route path="/goals" element={<Goals />} />
+        <Route path="/journal" element={<Suspense fallback={null}><Journal /></Suspense>} />
+        <Route path="/notes" element={<Suspense fallback={null}><Notes /></Suspense>} />
+        <Route path="/later" element={<Suspense fallback={null}><Later /></Suspense>} />
+        <Route path="/pages" element={<Suspense fallback={null}><Pages /></Suspense>} />
+        <Route path="/pages/:pageId" element={<Suspense fallback={null}><PageDetail /></Suspense>} />
+        <Route path="/trackers" element={<Suspense fallback={null}><Trackers /></Suspense>} />
+        <Route path="/trackers/:trackerId" element={<Suspense fallback={null}><TrackerDetail /></Suspense>} />
+        <Route path="/goals" element={<Suspense fallback={null}><Goals /></Suspense>} />
         {/* Phase 3 — review & insights */}
-        <Route path="/streak" element={<Streak />} />
-        <Route path="/insights" element={<Insights />} />
-        <Route path="/review" element={<Review />} />
+        <Route path="/streak" element={<Suspense fallback={null}><Streak /></Suspense>} />
+        <Route path="/insights" element={<Suspense fallback={null}><Insights /></Suspense>} />
+        <Route path="/review" element={<Suspense fallback={null}><Review /></Suspense>} />
         {/* Phase 4 — platform */}
-        <Route path="/focus" element={<Focus />} />
-        <Route path="/reminders" element={<Reminders />} />
-        <Route path="/search" element={<Search />} />
-        <Route path="/backup" element={<Backup />} />
-        <Route path="/import" element={<Import />} />
-        <Route path="/prompts" element={<Prompts />} />
-        <Route path="/settings" element={<Settings />} />
-        <Route path="/about" element={<About />} />
-        <Route path="/library" element={<Library />} />
+        <Route path="/focus" element={<Suspense fallback={null}><Focus /></Suspense>} />
+        <Route path="/reminders" element={<Suspense fallback={null}><Reminders /></Suspense>} />
+        <Route path="/search" element={<Suspense fallback={null}><Search /></Suspense>} />
+        <Route path="/backup" element={<Suspense fallback={null}><Backup /></Suspense>} />
+        <Route path="/import" element={<Suspense fallback={null}><Import /></Suspense>} />
+        <Route path="/prompts" element={<Suspense fallback={null}><Prompts /></Suspense>} />
+        <Route path="/settings" element={<Suspense fallback={null}><Settings /></Suspense>} />
+        <Route path="/about" element={<Suspense fallback={null}><About /></Suspense>} />
+        <Route path="/library" element={<Suspense fallback={null}><Library /></Suspense>} />
         {/* Phase 5.5 — bounty tracker (S28) */}
-        <Route path="/bounty" element={<Bounty />} />
-        <Route path="/bounty/connections" element={<BountyConnections />} />
-        <Route path="/bounty/:reportId" element={<BountyDetail />} />
+        <Route path="/bounty" element={<Suspense fallback={null}><Bounty /></Suspense>} />
+        <Route path="/bounty/connections" element={<Suspense fallback={null}><BountyConnections /></Suspense>} />
+        <Route path="/bounty/:reportId" element={<Suspense fallback={null}><BountyDetail /></Suspense>} />
         <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-      {onboardingDone && <BottomNav tabs={TABS} active={TAB_KEYS[pathname] ?? "home"} />}
+        </Routes>
+      </div>
       <UpdateBanner />
     </>
   );

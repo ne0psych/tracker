@@ -7,14 +7,31 @@ Buck4Bug, GitHub Security Advisories).
 Spec source: `PWA_MIGRATION_GUIDE.md` (screen-by-screen S01–S28, data schema §6,
 domain rules §7, security §12, QA §16).
 
+**Status:** all phases built — S01–S28 screens, streak engine, crypto vault,
+WebAuthn lock, E2EE sync, bounty tracker with platform fetch adapters, PWA
+install/offline, responsive nav (phone/tablet/desktop). 70 automated tests green.
+
 ## Stack
 
-- **Web:** React 18 + Vite + TypeScript, Tailwind v4 on Neo design tokens, Dexie 4
-  (IndexedDB), Zustand, vite-plugin-pwa (Workbox).
-- **Worker:** Cloudflare Worker (Hono) — PWA static hosting, bounty proxy passthrough,
-  opt-in E2EE sync BFF.
-- **Storage (server):** D1 (identity/sync index), R2 (E2EE blobs), KV (rate limiting).
-- **Crypto:** WebCrypto AES-256-GCM + Argon2id (hash-wasm) + WebAuthn PRF.
+- **Web:** React 18 + Vite + TypeScript (route-level code splitting), Neo design
+  system (tokens + components), Dexie 4 (IndexedDB, 30-table schema v1), Zustand,
+  vite-plugin-pwa (Workbox precache).
+- **Worker:** Cloudflare Worker (Hono) — PWA static hosting (run_worker_first so
+  §12 security headers apply everywhere), bounty proxy passthrough (allowlisted
+  origins, KV rate limits), E2EE sync BFF (D1 manifest + R2 ciphertext blobs).
+- **Crypto:** WebCrypto AES-256-GCM (AAD-bound), Argon2id vault (hash-wasm),
+  WebAuthn platform-auth lock.
+
+## Screens (S01–S28)
+
+Onboarding/lock · Home (12 configurable widgets) · Today (blocks, R-03,
+non-negotiables, tasks) · Plans (5-tab detail) · Habits (heatmap, streaks) ·
+More hub · Day streak · Insights (+ share poster) · Goals (KR steppers) ·
+Trackers · Focus (reload-safe timer) · Weekly review · Pages (widget hosts) ·
+Journal (R-04) · Notes (FTS) · Later (R-02) · Library (FSA metadata-only) ·
+Search · Reminders (SW notifications) · Import · AI prompts · Backup/export
+(encrypted) · Settings · About · **Bounty tracker** (dashboard/detail/connections,
+H1+GHSA fetch, file import deduped on platform+ref).
 
 ## Layout
 
@@ -22,8 +39,8 @@ domain rules §7, security §12, QA §16).
 apps/web          PWA
 apps/worker       Cloudflare Worker + wrangler config
 packages/neo-ui   Neo component library (design system port)
-packages/domain   pure-TS domain logic (streak, recurrence, bounty) — no UI/storage
-packages/crypto   AES-GCM, Argon2id, vault
+packages/domain   pure-TS domain logic — 54 tests, zero UI/storage imports
+packages/crypto   AES-GCM, Argon2id, vault — 8 tests
 ```
 
 ## Setup
@@ -42,6 +59,25 @@ pnpm build
 pnpm deploy:worker   # wrangler deploy → tracker.bharathj.me
 ```
 
-Secrets: `.env` is git-ignored; Worker secrets via `wrangler secret put`.
-The Cloudflare account used here is separate from any other account on this machine;
-Wrangler authenticates via scoped env-var token only (`wrangler login` is never used).
+D1 schema (sync tables) is applied via `wrangler d1 execute`; see
+`apps/worker/src/sync.ts` for the DDL.
+
+## Security notes
+
+- `.env` is git-ignored; Worker secrets via `wrangler secret put`.
+- Bounty platform tokens are vault-sealed (AES-GCM, AAD per platform), decrypted
+  in memory per fetch, sent as one-shot headers through the stateless proxy.
+- Sync stores ciphertext only; sync tokens are SHA-256-hashed in D1 and revocable.
+- CSP: `default-src 'self'`, no inline scripts, `connect-src 'self'`, COOP,
+  `frame-ancestors 'none'` — applied to every response by the Worker.
+
+## Known deviations from the guide (documented)
+
+- Sync accounts use revocable bearer tokens instead of passkey-verified
+  WebAuthn server sessions (single-user personal deployment; §8.3 posture kept:
+  ciphertext-only storage, revocation, no plaintext server-side).
+- Platform fetch adapters ship with H1 + GHSA live paths; Bugcrowd/YesWeHack/
+  Intigriti/Buck4Bug are proxy-allowlisted but need their exact API paths
+  verified against current docs before use (file import covers them fully).
+- Rest days neither extend nor break streak runs (interpretation documented in
+  `packages/domain/src/streak.ts`).
