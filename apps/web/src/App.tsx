@@ -21,6 +21,15 @@ import More from "./routes/More.js";
 import Review from "./routes/Review.js";
 import Insights from "./routes/Insights.js";
 import Streak from "./routes/Streak.js";
+import Focus from "./routes/Focus.js";
+import Reminders from "./routes/Reminders.js";
+import Search from "./routes/Search.js";
+import Backup from "./routes/Backup.js";
+import Import from "./routes/Import.js";
+import Prompts from "./routes/Prompts.js";
+import Settings from "./routes/Settings.js";
+import About from "./routes/About.js";
+import Library from "./routes/Library.js";
 
 const TABS: NavTab[] = [
   { key: "home", label: "Home", icon: "home", href: "/" },
@@ -116,16 +125,16 @@ export default function App() {
         <Route path="/streak" element={<Streak />} />
         <Route path="/insights" element={<Insights />} />
         <Route path="/review" element={<Review />} />
-        {/* Phase 4+ stubs */}
-        <Route path="/focus" element={<Stub title="Focus" phase={4} icon="play" />} />
-        <Route path="/library" element={<Stub title="Library" phase={4} icon="download" />} />
-        <Route path="/search" element={<Stub title="Search" phase={4} icon="search" />} />
-        <Route path="/reminders" element={<Stub title="Reminders" phase={4} icon="bell" />} />
-        <Route path="/import" element={<Stub title="Import" phase={4} icon="upload" />} />
-        <Route path="/prompts" element={<Stub title="AI import prompts" phase={4} icon="bolt" />} />
-        <Route path="/backup" element={<Stub title="Backup and export" phase={4} icon="download" />} />
-        <Route path="/settings" element={<Stub title="Settings" phase={4} icon="more" />} />
-        <Route path="/about" element={<Stub title="About and privacy" phase={4} icon="lock" />} />
+        {/* Phase 4 — platform */}
+        <Route path="/focus" element={<Focus />} />
+        <Route path="/reminders" element={<Reminders />} />
+        <Route path="/search" element={<Search />} />
+        <Route path="/backup" element={<Backup />} />
+        <Route path="/import" element={<Import />} />
+        <Route path="/prompts" element={<Prompts />} />
+        <Route path="/settings" element={<Settings />} />
+        <Route path="/about" element={<About />} />
+        <Route path="/library" element={<Library />} />
         <Route path="/bounty" element={<Stub title="Bounty tracker" phase={5.5} icon="bug" />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

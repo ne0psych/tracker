@@ -14,6 +14,7 @@ import {
   LaterWidget, MilestonesWidget, QuickCaptureWidget, ReviewStatusWidget, ScheduleWidget,
   StreakWidget, TasksWidget,
 } from "../components/widgets.js";
+import { useDashboard, type WidgetKey } from "../state/dashboard.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -100,6 +101,37 @@ export default function Home(): JSX.Element {
   const doneTasks = data.tasks.filter((t) => t.done).length;
   const doneHabits = data.habits.filter((h) => data.loggedIds.has(h.id)).length;
 
+  const widgets = new Map<WidgetKey, JSX.Element>([
+    ["greeting", <GreetingWidget
+      key="greeting"
+      dateLabel={`${WEEKDAYS[now.getDay()]}, ${MONTHS[now.getMonth()]} ${now.getDate()}`}
+      greeting={greeting()}
+      nowLabel={`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`}
+    />],
+    ["streak", <StreakWidget key="streak" count={data.streak.current} best={data.streak.best}
+      freezes={data.streak.freezesInStock} points={data.points.points} goal={data.points.goal} />],
+    ["completion", <CompletionWidget key="completion"
+      blocks={data.blocks.length ? doneBlocks / data.blocks.length : 0}
+      tasks={data.tasks.length ? doneTasks / data.tasks.length : 0}
+      habits={data.habits.length ? doneHabits / data.habits.length : 0}
+      overdue={overdue} />],
+    ["plans", <ActivePlansWidget key="plans" plans={data.plans} />],
+    ["milestones", <MilestonesWidget key="milestones" milestones={data.milestones} />],
+    ["schedule", <ScheduleWidget key="schedule" blocks={data.blocks} />],
+    ["tasks", <TasksWidget key="tasks" tasks={data.tasks} onToggle={async (t) => { await toggleTask(t); refresh(); }} />],
+    ["habits", <HabitsDueWidget key="habits" habits={data.habits} logged={data.loggedIds}
+      onToggle={async (h) => {
+        await setHabitLog(h.id, today, data.loggedIds.has(h.id) ? null : 2);
+        refresh();
+      }} />],
+    ["focus", <FocusWidget key="focus" todayMinutes={data.focusMinutes} />],
+    ["capture", <QuickCaptureWidget key="capture" />],
+    ["review", <ReviewStatusWidget key="review" completedAt={data.reviewCompletedAt}
+      weekLabel={humanWeekRange(isoWeekKey(today))} />],
+    ["later", <LaterWidget key="later" ideas={data.parked} />],
+  ]);
+  const dash = useDashboard();
+
   return (
     <div className="neo-screen">
       <header className="neo-topbar">
@@ -108,40 +140,7 @@ export default function Home(): JSX.Element {
       </header>
       <div className="neo-content">
         <div className="neo-widget-grid">
-          <GreetingWidget
-            dateLabel={`${WEEKDAYS[now.getDay()]}, ${MONTHS[now.getMonth()]} ${now.getDate()}`}
-            greeting={greeting()}
-            nowLabel={`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`}
-          />
-          <StreakWidget
-            count={data.streak.current}
-            best={data.streak.best}
-            freezes={data.streak.freezesInStock}
-            points={data.points.points}
-            goal={data.points.goal}
-          />
-          <CompletionWidget
-            blocks={data.blocks.length ? doneBlocks / data.blocks.length : 0}
-            tasks={data.tasks.length ? doneTasks / data.tasks.length : 0}
-            habits={data.habits.length ? doneHabits / data.habits.length : 0}
-            overdue={overdue}
-          />
-          <ActivePlansWidget plans={data.plans} />
-          <MilestonesWidget milestones={data.milestones} />
-          <ScheduleWidget blocks={data.blocks} />
-          <TasksWidget tasks={data.tasks} onToggle={async (t) => { await toggleTask(t); refresh(); }} />
-          <HabitsDueWidget
-            habits={data.habits}
-            logged={data.loggedIds}
-            onToggle={async (h) => {
-              await setHabitLog(h.id, today, data.loggedIds.has(h.id) ? null : 2);
-              refresh();
-            }}
-          />
-          <FocusWidget todayMinutes={data.focusMinutes} />
-          <QuickCaptureWidget />
-          <ReviewStatusWidget completedAt={data.reviewCompletedAt} weekLabel={humanWeekRange(isoWeekKey(today))} />
-          <LaterWidget ideas={data.parked} />
+          {dash.order.filter((k) => !dash.hidden.includes(k)).map((k) => widgets.get(k))}
         </div>
       </div>
     </div>
