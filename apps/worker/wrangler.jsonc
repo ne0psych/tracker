@@ -3,11 +3,14 @@
   "name": "tracker",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
-  // PWA static hosting — SPA fallback for offline deep links (guide §4.1)
+  // PWA static hosting — SPA fallback for offline deep links (guide §4.1).
+  // run_worker_first: every request passes through the worker so §12 security
+  // headers apply to asset responses too.
   "assets": {
     "directory": "../web/dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
   },
   // Custom domain — zone bharathj.me lives in this (new) account only.
   "routes": [{ "pattern": "tracker.bharathj.me", "custom_domain": true }],
