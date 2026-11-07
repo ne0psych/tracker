@@ -22,7 +22,7 @@ export const PLATFORMS: { key: BountyPlatform; label: string; needsProxy: boolea
   { key: "yeswehack", label: "YesWeHack", needsProxy: true },
   { key: "intigriti", label: "Intigriti", needsProxy: true },
   { key: "buck4bug", label: "Buck4Bug", needsProxy: true },
-  { key: "ghsa", label: "GitHub (GHSA)", needsProxy: false },
+  { key: "ghsa", label: "GitHub (GHSA)", needsProxy: true },
 ];
 
 export function platformLabel(p: BountyPlatform): string {
@@ -190,7 +190,7 @@ const hackeroneAdapter: AdapterImpl = {
 
 const ghsaAdapter: AdapterImpl = {
   platform: "ghsa",
-  needsProxy: false,
+  needsProxy: true, // browser-direct is blocked by connect-src 'self' — proxy it
   path: "/user/security-advisories?per_page=100",
   buildHeaders: (cred) => ({ Authorization: `Bearer ${cred}` }),
   normalize: (payload) => {
@@ -215,7 +215,8 @@ const ghsaAdapter: AdapterImpl = {
   },
   testConnection: async (cred) => Boolean(cred),
   fetchReports: async (cred) => {
-    const res = await fetch(`https://api.github.com${ghsaAdapter.path}`, { headers: { ...ghsaAdapter.buildHeaders(cred), Accept: "application/vnd.github+json" } });
+    const res = await fetch(`/v1/bounty/proxy/ghsa${ghsaAdapter.path}`, { headers: { ...ghsaAdapter.buildHeaders(cred), Accept: "application/vnd.github+json" } });
+    if (res.status === 401) throw new Error("GitHub rejected the token — use a PAT with security-events or repo scope.");
     if (!res.ok) throw new Error(`GitHub fetch failed (${res.status})`);
     return ghsaAdapter.normalize(await res.text());
   },
