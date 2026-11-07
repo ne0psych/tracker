@@ -134,3 +134,64 @@ describe("pack normalization", () => {
     expect(empty.warnings).toHaveLength(0);
   });
 });
+
+const FINDINGS_PACK: RawPack = {
+  packType: "findings",
+  schemaVersion: 1,
+  name: "Q4 findings",
+  findings: [
+    {
+      id: "h1-987654", platform: "hackerone", title: "SQLi in search",
+      severity: "critical", status: "accepted", bountyAmount: 750, currency: "USD",
+      program: "Acme", asset: "acme.com", reportedAt: "2026-11-01",
+      triagedAt: "2026-11-03", resolvedAt: "2026-11-20", tags: ["sqli", "critical"],
+    },
+    {
+      id: "ghsa-1", platform: "ghsa", title: "RCE in widget", severity: "critical",
+      status: "resolved", cveId: "CVE-2026-9999", ghsaId: "GHSA-xxxx-yyyy-zzzz",
+      ghsaStatus: "accepted", url: "https://github.com/o/r/security/advisories/GHSA-xxxx-yyyy-zzzz",
+    },
+    {
+      id: "h1-info-1", platform: "hackerone", title: "Header misconfig",
+      severity: "low", status: "info_required",
+    },
+    {
+      id: "bc-1", platform: "bugcrowd", title: "IDOR chain", severity: "high",
+      status: "pending for triage",
+    },
+  ],
+};
+
+describe("findings pack (AI-standardized reports)", () => {
+  it("maps every lifecycle field into bounty reports", () => {
+    const { bountyReports, warnings } = normalizePack(FINDINGS_PACK);
+    expect(warnings).toHaveLength(0);
+    expect(bountyReports).toHaveLength(4);
+    const acc = bountyReports[0]!;
+    expect(acc.platform).toBe("hackerone");
+    expect(acc.status).toBe("accepted");
+    expect(acc.bountyAmount).toBe(750);
+    expect(acc.currency).toBe("USD");
+    expect(acc.tagsCsv).toBe("sqli,critical");
+    const ghsa = bountyReports[1]!;
+    expect(ghsa.cveId).toBe("CVE-2026-9999");
+    expect(ghsa.ghsaId).toBe("GHSA-xxxx-yyyy-zzzz");
+    expect(ghsa.ghsaStatus).toBe("accepted");
+  });
+
+  it("maps the user's lifecycle vocabulary", () => {
+    const reports = normalizePack(FINDINGS_PACK).bountyReports;
+    expect(reports[2]!.status).toBe("info_required");
+    expect(reports[3]!.status).toBe("pending_triage");
+  });
+
+  it("omits bounty when none (renders as — in UI)", () => {
+    const reports = normalizePack(FINDINGS_PACK).bountyReports;
+    expect(reports[2]!.bountyAmount).toBeUndefined();
+  });
+
+  it("falls back to custom platform for unknown values", () => {
+    const r = normalizePack({ packType: "findings", schemaVersion: 1, findings: [{ id: "x", title: "T", platform: "unknown-platform" }] }).bountyReports[0]!;
+    expect(r.platform).toBe("custom");
+  });
+});

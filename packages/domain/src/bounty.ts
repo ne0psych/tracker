@@ -24,7 +24,13 @@ export type BountyStatus =
   | "duplicate"
   | "informative"
   | "not_applicable"
-  | "spam";
+  | "spam"
+  | "accepted"
+  | "rejected"
+  | "info_required"
+  | "pending_triage";
+
+export type GhsaStatus = "accepted" | "closed" | "rejected";
 
 export type BountySource = "fetch" | "import" | "manual";
 
@@ -49,6 +55,9 @@ export interface NormalizedReport {
   lastActivityAt?: string;
   tagsCsv?: string;
   notesMd?: string;
+  cveId?: string;
+  ghsaId?: string;
+  ghsaStatus?: GhsaStatus;
   source: BountySource;
 }
 
@@ -110,6 +119,23 @@ export function normalizeStatus(raw: string | undefined): BountyStatus {
   const v = (raw ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
   if (STATUSES.includes(v as BountyStatus)) return v as BountyStatus;
   switch (v) {
+    case "accepted":
+    case "bounty_awarded":
+      return "accepted";
+    case "rejected":
+    case "declined":
+      return "rejected";
+    case "info_required":
+    case "needs_more_info":
+    case "more_info_required":
+    case "awaiting_info":
+      return "info_required";
+    case "pending_triage":
+    case "pending_for_triage":
+    case "awaiting_triage":
+    case "pending":
+    case "awaiting_triage":
+      return "pending_triage";
     case "open":
     case "submitted":
     case "unresolved":

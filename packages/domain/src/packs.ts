@@ -9,7 +9,13 @@
  * pack updates in place instead of duplicating (guide §6.4 / seed rules).
  */
 
-export type PackType = "plan" | "goals" | "tasks" | "habits" | "blocks";
+import {
+  normalizeSeverity,
+  normalizeStatus,
+  type NormalizedReport,
+} from "./bounty.js";
+
+export type PackType = "plan" | "goals" | "tasks" | "habits" | "blocks" | "findings";
 
 export interface PackRow {
   [k: string]: unknown;
@@ -30,6 +36,7 @@ export interface RawPack {
   keyResults?: PackRow[];
   tasks?: PackRow[];
   tracks?: PackRow[];
+  findings?: PackRow[];
 }
 
 /** Normalized rows — 1:1 with the web Dexie tables (db.ts). */
@@ -70,6 +77,8 @@ export interface NormalizedPack {
     id: string; title: string; description?: string; date?: string; done: boolean;
     planId?: string; goalId?: string; groupKey?: string; priority?: number; orderIndex: number;
   }[];
+  /** findings packs → bounty reports (deduped later on platform+reportRef) */
+  bountyReports: NormalizedReport[];
   warnings: string[];
 }
 
@@ -141,7 +150,7 @@ export function normalizePack(pack: RawPack): NormalizedPack {
     packType: pack.packType,
     name: pack.name ?? `${pack.packType} pack`,
     plans: [], milestones: [], topics: [], labs: [], blocks: [],
-    habits: [], goals: [], keyResults: [], tasks: [], warnings,
+    habits: [], goals: [], keyResults: [], tasks: [], bountyReports: [], warnings,
   };
 
   const trackNames = new Map<string, string>();
@@ -332,6 +341,46 @@ export function normalizePack(pack: RawPack): NormalizedPack {
       targetValue: num(kr, "targetValue", 1),
       done: bool(kr, "done", false),
       orderIndex: num(kr, "orderIndex", out.keyResults.length),
+    });
+  }
+
+  // findings packs → bounty reports
+  for (const f of pack.findings ?? []) {
+    const ref = str(f, "reportRef") ?? str(f, "id") ?? str(f, "report_id");
+    const title = str(f, "title") ?? str(f, "summary");
+    if (!ref || !title) { warnings.push("finding row missing reportRef/title — skipped."); continue; }
+    const rawPlatform = (str(f, "platform") ?? "").toLowerCase();
+    const platform = (["hackerone","bugcrowd","yeswehack","intigriti","buck4bug","ghsa","custom"].includes(rawPlatform)
+      ? rawPlatform : "custom") as NormalizedReport["platform"];
+    const url = str(f, "url");
+    const bountyAmount = typeof f.bountyAmount === "number"
+      ? f.bountyAmount
+      : typeof f.bounty === "number" ? f.bounty : undefined;
+    const tags = Array.isArray(f.tags) ? (f.tags as unknown[]).map(String).join(",") : str(f, "tags");
+    const ghsaStatusRaw = str(f, "ghsaStatus");
+    out.bountyReports.push({
+      platform,
+      reportRef: ref,
+      url,
+      title,
+      severity: normalizeSeverity(str(f, "severity")),
+      status: normalizeStatus(str(f, "status")),
+      bountyAmount,
+      currency: str(f, "currency") ?? (bountyAmount !== undefined ? "USD" : undefined),
+      program: str(f, "program"),
+      asset: str(f, "asset"),
+      reportedAt: str(f, "reportedAt") ?? str(f, "reported_at"),
+      triagedAt: str(f, "triagedAt") ?? str(f, "triaged_at"),
+      resolvedAt: str(f, "resolvedAt") ?? str(f, "resolved_at"),
+      disclosedAt: str(f, "disclosedAt") ?? str(f, "disclosed_at"),
+      lastActivityAt: str(f, "lastActivityAt") ?? str(f, "reportedAt"),
+      tagsCsv: tags,
+      notesMd: str(f, "notes") ?? str(f, "notesMd"),
+      cveId: str(f, "cveId") ?? str(f, "cve"),
+      ghsaId: str(f, "ghsaId") ?? str(f, "ghsa"),
+      ghsaStatus: (["accepted", "closed", "rejected"].includes(ghsaStatusRaw ?? "")
+        ? ghsaStatusRaw : undefined) as NormalizedReport["ghsaStatus"],
+      source: "import",
     });
   }
 

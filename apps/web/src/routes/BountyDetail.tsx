@@ -15,7 +15,10 @@ import { Callout } from "../ui/misc.js";
 import { cn } from "../lib/utils.js";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
-const STATUSES = ["new", "triaged", "in_progress", "resolved", "duplicate", "informative", "not_applicable", "spam"] as const;
+const STATUSES = [
+  "pending_triage", "info_required", "triaged", "in_progress", "accepted",
+  "resolved", "rejected", "duplicate", "informative", "not_applicable", "spam", "new",
+] as const;
 const SEV_CLASS: Record<string, string> = {
   critical: "border-red-500/40 bg-red-500/15 text-red-500",
   high: "border-orange-500/40 bg-orange-500/15 text-orange-500",
@@ -106,10 +109,10 @@ export default function BountyDetail(): JSX.Element {
         </Card>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Stat label="Bounty" value={report.bountyAmount ? `${report.bountyAmount.toLocaleString()} ${report.currency ?? ""}` : "—"} />
+          <Stat label="Bounty" value={report.bountyAmount ? `${report.bountyAmount.toLocaleString()} ${report.currency ?? ""}` : "none"} />
+          <Stat label="CVE" value={report.cveId ?? "none"} />
+          <Stat label="GHSA" value={report.ghsaId ? `${report.ghsaId} (${report.ghsaStatus ?? "—"})` : "none"} />
           <Stat label="Program" value={report.program ?? "—"} />
-          <Stat label="Asset" value={report.asset ?? "—"} />
-          <Stat label="Source" value={report.source} />
         </div>
 
         <Card>
@@ -168,6 +171,22 @@ export default function BountyDetail(): JSX.Element {
             <div className="grid grid-cols-2 gap-3">
               <Field label="Program"><Input value={editing.program ?? ""} onChange={(e) => setEditing({ ...editing, program: e.target.value || undefined })} /></Field>
               <Field label="Asset"><Input value={editing.asset ?? ""} onChange={(e) => setEditing({ ...editing, asset: e.target.value || undefined })} /></Field>
+            </div>
+            <Field label="CVE ID (or empty)"><Input value={editing.cveId ?? ""} onChange={(e) => setEditing({ ...editing, cveId: e.target.value || undefined })} /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="GHSA ID"><Input value={editing.ghsaId ?? ""} onChange={(e) => setEditing({ ...editing, ghsaId: e.target.value || undefined })} /></Field>
+              <Field label="GHSA status">
+                <select
+                  className="flex h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm"
+                  value={editing.ghsaStatus ?? ""}
+                  onChange={(e) => setEditing({ ...editing, ghsaStatus: (e.target.value || undefined) as BountyReport["ghsaStatus"] })}
+                >
+                  <option value="">—</option>
+                  <option value="accepted">accepted</option>
+                  <option value="closed">closed</option>
+                  <option value="rejected">rejected</option>
+                </select>
+              </Field>
             </div>
             <Field label="Tags (comma-separated)"><Input value={editing.tagsCsv ?? ""} onChange={(e) => setEditing({ ...editing, tagsCsv: e.target.value || undefined })} /></Field>
             <div className="grid grid-cols-2 gap-3">

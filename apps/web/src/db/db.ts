@@ -282,7 +282,11 @@ export type BountyStatus =
   | "duplicate"
   | "informative"
   | "not_applicable"
-  | "spam";
+  | "spam"
+  | "accepted"
+  | "rejected"
+  | "info_required"
+  | "pending_triage";
 export interface BountyReport {
   id: string;
   platform: BountyPlatform;
@@ -304,6 +308,9 @@ export interface BountyReport {
   lastActivityAt?: string;
   tagsCsv?: string;
   notesMd?: string;
+  cveId?: string;
+  ghsaId?: string;
+  ghsaStatus?: "accepted" | "closed" | "rejected";
   source: "fetch" | "import" | "manual";
   createdAt: number;
   updatedAt: number;

@@ -17,7 +17,10 @@ import { Callout } from "../ui/misc.js";
 import { Sheet } from "../ui/sheet.js";
 import { cn } from "../lib/utils.js";
 
-const STATUSES: BountyStatus[] = ["new", "triaged", "in_progress", "resolved", "duplicate", "informative", "not_applicable", "spam"];
+const STATUSES: BountyStatus[] = [
+  "pending_triage", "info_required", "triaged", "in_progress", "accepted",
+  "resolved", "rejected", "duplicate", "informative", "not_applicable", "spam", "new",
+];
 const SEV_COLORS: Record<string, string> = {
   critical: "text-red-500 border-red-500/25 bg-red-500/15",
   high: "text-orange-500 border-orange-500/25 bg-orange-500/15",

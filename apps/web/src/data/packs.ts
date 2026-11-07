@@ -8,7 +8,8 @@ import {
   extractPack, normalizePack,
   type NormalizedPack, type RawPack,
 } from "@ne0/domain";
-import { db } from "../db/db.js";
+import { db, uuid } from "../db/db.js";
+import { upsertReports } from "./bounty.js";
 
 export type { RawPack };
 
@@ -35,6 +36,7 @@ export function parsePack(text: string): { pack: NormalizedPack; preview: PackPr
       packType: pack.packType,
       name: pack.name,
       counts: [
+        { label: "Findings", n: pack.bountyReports.length },
         { label: "Plans", n: pack.plans.length },
         { label: "Milestones", n: pack.milestones.length },
         { label: "Roadmap rows", n: pack.topics.length },
@@ -112,6 +114,18 @@ export async function importPack(pack: NormalizedPack): Promise<PackImportResult
         groupKey: t.groupKey, priority: t.priority,
         recurrenceJson: "",
       });
+    }
+    for (const r of pack.bountyReports) {
+      const existing = await db.bountyReports.where("[platform+reportRef]").equals([r.platform, r.reportRef]).first();
+      bump(existing !== undefined);
+      if (existing) {
+        await db.bountyReports.update(existing.id, { ...r, updatedAt: Date.now() });
+      } else {
+        await db.bountyReports.put({
+          ...r, id: r.reportRef ? `${r.platform}-${r.reportRef}` : uuid(),
+          createdAt: Date.now(), updatedAt: Date.now(),
+        });
+      }
     }
   });
 
