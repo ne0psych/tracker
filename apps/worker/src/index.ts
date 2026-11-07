@@ -12,14 +12,22 @@ import type { Env } from "./env.js";
 import { securityHeaders } from "./headers.js";
 import { bountyProxy } from "./bounty-proxy.js";
 import { syncApi } from "./sync.js";
+import { gate } from "./gate.js";
 
 const app = new Hono<{ Bindings: Env }>();
+
+// Private-access gate runs before everything — no route is reachable without it.
+app.use("*", async (c, next) => {
+  const denied = await gate(c, next);
+  if (denied) return securityHeaders(denied);
+  return undefined;
+});
 
 app.get("/healthz", (c) =>
   c.json({
     ok: true,
     service: "ne0-tracker",
-    version: "1.0.0",
+    version: "1.1.0",
     time: new Date().toISOString(),
   }),
 );

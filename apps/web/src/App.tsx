@@ -1,7 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import { useRegisterSW } from "virtual:pwa-register/react";
-import { X } from "lucide-react";
 import { db } from "./db/db.js";
 import Home from "./routes/Home.js";
 import Onboarding from "./routes/Onboarding.js";
@@ -39,29 +37,6 @@ const BountyDetail = lazy(() => import("./routes/BountyDetail.js"));
 const BountyConnections = lazy(() => import("./routes/BountyConnections.js"));
 
 const R = (el: React.ReactNode) => <Suspense fallback={<div className="p-6" />}>{el}</Suspense>;
-
-/** SW update flow (§9.4): explicit reload prompt, never auto-reload mid-session. */
-function UpdateBanner() {
-  const { offlineReady, needRefresh, updateServiceWorker } = useRegisterSW();
-  if (!(offlineReady || needRefresh)) return null;
-  return (
-    <div className="fixed inset-x-4 bottom-20 z-40 flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm shadow-xl lg:bottom-6">
-      <span>{needRefresh ? "Update ready" : "App ready to work offline"}</span>
-      {needRefresh && (
-        <button
-          type="button"
-          onClick={() => updateServiceWorker(true)}
-          className="font-semibold text-primary"
-        >
-          Reload
-        </button>
-      )}
-      <button type="button" aria-label="Dismiss" onClick={() => undefined}>
-        <X className="size-4 text-muted-foreground" />
-      </button>
-    </div>
-  );
-}
 
 export default function App() {
   const [onboardingDone, setOnboardingDone] = useState<boolean | null>(null);
@@ -133,7 +108,6 @@ export default function App() {
         <Route path="/more" element={<Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      <UpdateBanner />
     </AppShell>
   );
 }

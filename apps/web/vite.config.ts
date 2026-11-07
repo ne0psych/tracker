@@ -13,7 +13,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: "prompt",
+      registerType: "autoUpdate", // silent updates — no in-app prompt UI
       includeAssets: ["favicon.svg"],
       manifest: {
         name: "Ne0 — personal OS",

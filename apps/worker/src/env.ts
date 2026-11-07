@@ -11,4 +11,6 @@ export interface Env {
   BLOBS: R2Bucket;
   /** Set via `wrangler secret put SESSION_SECRET` (Phase 5). */
   SESSION_SECRET?: string;
+  /** Set via `wrangler secret put ACCESS_PASSPHRASE` — enables the private-access gate. */
+  ACCESS_PASSPHRASE?: string;
 }
