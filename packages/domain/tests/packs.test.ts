@@ -195,3 +195,110 @@ describe("findings pack (AI-standardized reports)", () => {
     expect(r.platform).toBe("custom");
   });
 });
+
+describe("real platform report shapes (user samples)", () => {
+  it("parses an H1 duplicate report: severity with score, status parens, bounty None, timeline + comments", () => {
+    const r = normalizePack({
+      packType: "findings",
+      schemaVersion: 1,
+      findings: [{
+        id: "hackerone-3899810",
+        platform: "hackerone",
+        reportRef: "3899810",
+        title: "Missing Authorization in updateEmailPrefsRequest GraphQL Mutation",
+        severity: "Medium (5.3)",
+        status: "Duplicate (Closed)",
+        bounty: "None",
+        weakness: "Missing Authorization",
+        asset: "abercrombie.com",
+        program: "Abercrombie & Fitch Bug Bounty",
+        reportedAt: "2026-07-29",
+        duplicateOf: "#2552704 (duplicate severity Low 3.7)",
+        timeline: [
+          { date: "2026-07-29", text: "ne0psych submitted a report to Abercrombie & Fitch Bug Bounty" },
+          { date: "2026-07-30", text: "h1_analyst_geralt closed the report as Duplicate (#3888906)" },
+          { date: "2026-07-31", text: "h1_analyst_minnie reopened, then closed as Duplicate (#2552704)" },
+          { date: "2026-08-08", text: "ne0psych posted cross-brand impact follow-up" },
+        ],
+        comments: [
+          { author: "h1_analyst_geralt", date: "2026-07-30", text: "Previously reported in #3888906. Only the first report is eligible for reward." },
+        ],
+        notes: "Summary: missing server-side authorization check in updateEmailPrefsRequest.",
+      }],
+    }).bountyReports[0]!;
+
+    expect(r.severity).toBe("medium");
+    expect(r.rawSeverity).toBe("Medium (5.3)");
+    expect(r.status).toBe("duplicate");
+    expect(r.bountyAmount).toBeUndefined(); // "None" string → no bounty
+    expect(r.notesMd).toContain("## Timeline");
+    expect(r.notesMd).toContain("## Comments");
+    expect(r.notesMd).toContain("h1_analyst_geralt");
+    expect(r.notesMd).toContain("**Duplicate of:** #2552704");
+    expect(r.notesMd).toContain("missing server-side authorization check");
+    expect(r.tagsCsv).toContain("Missing Authorization");
+  });
+
+  it("parses a Bugcrowd N/A submission with VRT classification", () => {
+    const r = normalizePack({
+      packType: "findings",
+      schemaVersion: 1,
+      findings: [{
+        id: "bugcrowd-5dd693d8",
+        platform: "bugcrowd",
+        reportRef: "5dd693d8-28e2-4ac7-9479-4a4d8b267a6c",
+        title: "Silent attachment loss in multi-editor page",
+        severity: "low",
+        status: "not_applicable",
+        vrt: "Broken Access Control (BAC)",
+        asset: "zendesk/help-center-wysiwyg",
+        bounty: "No bounty",
+        program: "Zendesk Managed Bug Bounty Engagement",
+      }],
+    }).bountyReports[0]!;
+    expect(r.status).toBe("not_applicable");
+    expect(r.bountyAmount).toBeUndefined(); // "No bounty" → none
+    expect(r.tagsCsv).toContain("Broken Access Control (BAC)");
+  });
+
+  it("parses a GHSA that was accepted with CVE + package info", () => {
+    const r = normalizePack({
+      packType: "findings",
+      schemaVersion: 1,
+      findings: [{
+        id: "ghsa-7f76",
+        platform: "ghsa",
+        reportRef: "GHSA-7f76-4vg9-4rcr",
+        title: "Quadratic template parsing and stack exhaustion in Curlybars",
+        severity: "Moderate (5.3)",
+        status: "Published",
+        cveId: "CVE-2026-31405",
+        ghsaId: "GHSA-7f76-4vg9-4rcr",
+        ghsaStatus: "accepted",
+        asset: "curlybars (RubyGems)",
+      }],
+    }).bountyReports[0]!;
+    expect(r.severity).toBe("medium");
+    expect(r.status).toBe("resolved"); // "Published" → resolved
+    expect(r.cveId).toBe("CVE-2026-31405");
+    expect(r.ghsaStatus).toBe("accepted");
+  });
+
+  it("parses a Buck4Bug in-review report", () => {
+    const r = normalizePack({
+      packType: "findings",
+      schemaVersion: 1,
+      findings: [{
+        id: "b4b-eldorado-20",
+        platform: "buck4bug",
+        reportRef: "20",
+        title: "Cloudflare Managed Challenge bypass via CloudFront pinning",
+        severity: "Medium",
+        status: "In review",
+        asset: "https://www.eldorado.gg/",
+        program: "Eldorado bug bounty",
+      }],
+    }).bountyReports[0]!;
+    expect(r.status).toBe("in_progress"); // "In review" → in_progress
+  });
+});

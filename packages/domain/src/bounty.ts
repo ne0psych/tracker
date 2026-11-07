@@ -91,7 +91,8 @@ const STATUSES: readonly BountyStatus[] = [
 ];
 
 export function normalizeSeverity(raw: string | undefined): BountySeverity {
-  const v = (raw ?? "").trim().toLowerCase();
+  // "Medium (5.3)" → "medium" — platforms append CVSS scores in parens.
+  const v = (raw ?? "").trim().toLowerCase().split(/[\s(]/)[0] ?? "";
   if (SEVERITIES.includes(v as BountySeverity)) return v as BountySeverity;
   switch (v) {
     case "crit":
@@ -116,7 +117,9 @@ export function mapHackerOneState(state: string | undefined): BountyStatus {
 
 /** Generic free-text status mapping for Bugcrowd/Intigriti/YWH equivalents. */
 export function normalizeStatus(raw: string | undefined): BountyStatus {
-  const v = (raw ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  // "Duplicate (Closed)" → "duplicate" — platforms append closure info in parens.
+  const cleaned = (raw ?? "").trim().toLowerCase().split("(")[0] ?? "";
+  const v = cleaned.replace(/[\s-]+/g, "_");
   if (STATUSES.includes(v as BountyStatus)) return v as BountyStatus;
   switch (v) {
     case "accepted":
@@ -134,7 +137,6 @@ export function normalizeStatus(raw: string | undefined): BountyStatus {
     case "pending_for_triage":
     case "awaiting_triage":
     case "pending":
-    case "awaiting_triage":
       return "pending_triage";
     case "open":
     case "submitted":
@@ -145,8 +147,13 @@ export function normalizeStatus(raw: string | undefined): BountyStatus {
       return "triaged";
     case "being_fixed":
     case "in_fix":
-    case "accepted":
       return "in_progress";
+    case "in_review":
+    case "under_review":
+    case "being_triaged":
+      return "in_progress";
+    case "published":
+      return "resolved";
     case "closed":
     case "fixed":
     case "complete":

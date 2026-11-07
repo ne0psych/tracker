@@ -344,7 +344,9 @@ export function normalizePack(pack: RawPack): NormalizedPack {
     });
   }
 
-  // findings packs → bounty reports
+  // findings packs → bounty reports. The notes field carries the FULL report
+  // (summary, steps, impact, remediation, PoC, timeline, triager comments)
+  // so the user can read everything in-app without visiting the platform.
   for (const f of pack.findings ?? []) {
     const ref = str(f, "reportRef") ?? str(f, "id") ?? str(f, "report_id");
     const title = str(f, "title") ?? str(f, "summary");
@@ -352,19 +354,86 @@ export function normalizePack(pack: RawPack): NormalizedPack {
     const rawPlatform = (str(f, "platform") ?? "").toLowerCase();
     const platform = (["hackerone","bugcrowd","yeswehack","intigriti","buck4bug","ghsa","custom"].includes(rawPlatform)
       ? rawPlatform : "custom") as NormalizedReport["platform"];
-    const url = str(f, "url");
-    const bountyAmount = typeof f.bountyAmount === "number"
-      ? f.bountyAmount
-      : typeof f.bounty === "number" ? f.bounty : undefined;
-    const tags = Array.isArray(f.tags) ? (f.tags as unknown[]).map(String).join(",") : str(f, "tags");
+
+    // Bounty: accept numbers, numeric strings, and platform "None"/"No bounty" markers.
+    const rawBounty = f.bountyAmount ?? f.bounty ?? f.totalReward;
+    let bountyAmount: number | undefined;
+    if (typeof rawBounty === "number" && Number.isFinite(rawBounty)) bountyAmount = rawBounty;
+    else if (typeof rawBounty === "string" && /^\d+(\.\d+)?$/.test(rawBounty.trim())) bountyAmount = Number(rawBounty.trim());
+
+    // Severity: "Medium (5.3)" → medium, keep the full string as rawSeverity.
+    const severityRaw = str(f, "severity") ?? str(f, "severityRating");
+    const severity = normalizeSeverity(severityRaw?.split(/[ (]/)[0]);
+    const cvss = severityRaw?.match(/\(([0-9.]+)\)/)?.[1];
+
+    // Status: "Duplicate (Closed)" → duplicate.
+    const statusRaw = str(f, "status") ?? str(f, "state");
+    const status = normalizeStatus(statusRaw?.split("(")[0]?.trim());
+
+    // Tags: array or CSV, plus weakness/CWE/VRT classifications.
+    const tagParts: string[] = [];
+    const pushTags = (v: unknown) => {
+      if (typeof v === "string" && v.trim()) tagParts.push(...v.split(",").map((x) => x.trim()).filter(Boolean));
+      else if (Array.isArray(v)) for (const x of v) if (typeof x === "string" && x.trim()) tagParts.push(x.trim());
+    };
+    pushTags(f.tags);
+    pushTags(f.tagsCsv);
+    const weakness = str(f, "weakness") ?? str(f, "cwe") ?? str(f, "vrt");
+    if (weakness) tagParts.push(weakness);
+
+    // Notes assembly: composed notes first, then structured sections,
+    // timeline and triager comments as readable markdown.
+    const sections: string[] = [];
+    const addSection = (header: string | null, body: string | undefined) => {
+      if (!body || !body.trim()) return;
+      sections.push(header ? `## ${header}
+
+${body.trim()}` : body.trim());
+    };
+    addSection(null, str(f, "notes") ?? str(f, "notesMd"));
+    addSection(null, str(f, "notes") ?? str(f, "notesMd"));
+    addSection(null, str(f, "description") ?? str(f, "summary"));
+    addSection("Steps to reproduce", str(f, "steps") ?? str(f, "stepsToReproduce"));
+    addSection("Impact", str(f, "impact"));
+    addSection("Remediation", str(f, "remediation") ?? str(f, "recommendedSolution"));
+    addSection("PoC", str(f, "poc"));
+    const timeline = Array.isArray(f.timeline) ? f.timeline : [];
+    if (timeline.length > 0) {
+      const lines = timeline.map((t) => {
+        if (typeof t === "string") return `- ${t}`;
+        const row = t as PackRow;
+        const date = str(row, "date") ?? str(row, "at") ?? "";
+        const text = str(row, "text") ?? str(row, "event") ?? "";
+        return `- ${date ? `**${date}** — ` : ""}${text}`;
+      }).filter(Boolean);
+      if (lines.length) sections.push(`## Timeline\n\n${lines.join("\n")}`);
+    }
+    const comments = Array.isArray(f.comments) ? f.comments : [];
+    if (comments.length > 0) {
+      const lines = comments.map((cm) => {
+        if (typeof cm === "string") return `- ${cm}`;
+        const row = cm as PackRow;
+        const author = str(row, "author") ?? "triager";
+        const date = str(row, "date") ?? "";
+        const text = str(row, "text") ?? "";
+        return `- **${author}${date ? ` (${date})` : ""}:** ${text}`;
+      }).filter(Boolean);
+      if (lines.length) sections.push(`## Comments\n\n${lines.join("\n")}`);
+    }
+    if (cvss) sections.push(`**CVSS score:** ${cvss}`);
+    const duplicateOf = str(f, "duplicateOf");
+    if (duplicateOf) sections.push(`**Duplicate of:** ${duplicateOf}`);
+    const notesMd = sections.length > 0 ? sections.join("\n\n") : undefined;
+
     const ghsaStatusRaw = str(f, "ghsaStatus");
     out.bountyReports.push({
       platform,
       reportRef: ref,
-      url,
+      url: str(f, "url"),
       title,
-      severity: normalizeSeverity(str(f, "severity")),
-      status: normalizeStatus(str(f, "status")),
+      severity,
+      rawSeverity: severityRaw,
+      status: normalizeStatus(statusRaw?.split("(")[0]?.trim()),
       bountyAmount,
       currency: str(f, "currency") ?? (bountyAmount !== undefined ? "USD" : undefined),
       program: str(f, "program"),
@@ -374,8 +443,8 @@ export function normalizePack(pack: RawPack): NormalizedPack {
       resolvedAt: str(f, "resolvedAt") ?? str(f, "resolved_at"),
       disclosedAt: str(f, "disclosedAt") ?? str(f, "disclosed_at"),
       lastActivityAt: str(f, "lastActivityAt") ?? str(f, "reportedAt"),
-      tagsCsv: tags,
-      notesMd: str(f, "notes") ?? str(f, "notesMd"),
+      tagsCsv: tagParts.length > 0 ? [...new Set(tagParts)].join(",") : undefined,
+      notesMd,
       cveId: str(f, "cveId") ?? str(f, "cve"),
       ghsaId: str(f, "ghsaId") ?? str(f, "ghsa"),
       ghsaStatus: (["accepted", "closed", "rejected"].includes(ghsaStatusRaw ?? "")
