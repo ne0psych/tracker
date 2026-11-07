@@ -39,6 +39,8 @@ export interface BackupDto {
   streakSettings: unknown[];
   reviews: unknown[];
   settings: unknown[];
+  practiceProfiles?: unknown[];
+  practiceLogs?: unknown[];
 }
 
 export async function exportBackup(): Promise<BackupDto> {
@@ -70,6 +72,8 @@ export async function exportBackup(): Promise<BackupDto> {
     streakSettings: await db.streakSettings.toArray(),
     reviews: await db.reviews.toArray(),
     settings: await db.settings.toArray(),
+    practiceProfiles: await db.practiceProfiles.toArray(),
+    practiceLogs: await db.practiceLogs.toArray(),
   } as BackupDto;
 }
 
@@ -160,6 +164,8 @@ export async function mergeBackup(dto: BackupDto): Promise<void> {
     { table: db.streakSettings, rows: dto.streakSettings as Record<string, unknown>[] },
     { table: db.reviews, rows: dto.reviews as Record<string, unknown>[] },
     { table: db.settings, rows: dto.settings as Record<string, unknown>[] },
+    { table: db.practiceProfiles, rows: (dto.practiceProfiles ?? []) as Record<string, unknown>[] },
+    { table: db.practiceLogs, rows: (dto.practiceLogs ?? []) as Record<string, unknown>[] },
   ];
   await db.transaction("rw", db.tables, async () => {
     for (const { table, rows } of tables) {

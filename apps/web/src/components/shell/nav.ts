@@ -2,7 +2,8 @@ import type { LucideIcon } from "lucide-react";
 import {
   BookOpen, Bug, CalendarDays, ChartNoAxesColumn, Flame, FolderOpen,
   Goal, House, Lightbulb, NotebookPen, PenLine, Search, Settings, ShieldCheck,
-  Sparkles, StickyNote, Timer, TrendingUp, Upload, Bell, Download, CircleCheck,
+  Sparkles, StickyNote, Timer, TrendingUp, Upload, Bell, Download, Braces,
+  CircleCheck,
 } from "lucide-react";
 
 export interface NavItem {
@@ -35,6 +36,12 @@ export const NAV: NavGroup[] = [
       { label: "Focus", to: "/focus", icon: Timer },
       { label: "Goals", to: "/goals", icon: TrendingUp },
       { label: "Trackers", to: "/trackers", icon: ChartNoAxesColumn },
+    ],
+  },
+  {
+    label: "Practice",
+    items: [
+      { label: "Practice", to: "/practice", icon: Braces },
     ],
   },
   {

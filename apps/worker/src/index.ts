@@ -12,6 +12,7 @@ import type { AppEnv } from "./env.js";
 import { securityHeaders } from "./headers.js";
 import { bountyProxy } from "./bounty-proxy.js";
 import { syncApi } from "./sync.js";
+import { practiceApi } from "./practice.js";
 import { gate } from "./gate.js";
 
 const app = new Hono<AppEnv>();
@@ -27,13 +28,14 @@ app.get("/healthz", (c) =>
   c.json({
     ok: true,
     service: "ne0-tracker",
-    version: "1.3.0",
+    version: "1.4.0",
     time: new Date().toISOString(),
   }),
 );
 
 app.route("/v1/bounty/proxy", bountyProxy);
 app.route("/v1/sync", syncApi);
+app.route("/v1/practice", practiceApi);
 
 app.notFound(async (c) => {
   // Non-API routes fall through to static assets (SPA fallback → index.html).

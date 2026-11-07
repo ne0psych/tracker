@@ -21,6 +21,7 @@ const PageDetail = lazy(() => import("./routes/Pages.js").then((m) => ({ default
 const Trackers = lazy(() => import("./routes/Trackers.js"));
 const TrackerDetail = lazy(() => import("./routes/Trackers.js").then((m) => ({ default: m.TrackerDetail })));
 const Goals = lazy(() => import("./routes/Goals.js"));
+const Practice = lazy(() => import("./routes/Practice.js"));
 const Review = lazy(() => import("./routes/Review.js"));
 const Insights = lazy(() => import("./routes/Insights.js"));
 const Streak = lazy(() => import("./routes/Streak.js"));
@@ -97,6 +98,7 @@ export default function App() {
         <Route path="/trackers" element={R(<Trackers />)} />
         <Route path="/trackers/:trackerId" element={R(<TrackerDetail />)} />
         <Route path="/goals" element={R(<Goals />)} />
+        <Route path="/practice" element={R(<Practice />)} />
         <Route path="/streak" element={R(<Streak />)} />
         <Route path="/insights" element={R(<Insights />)} />
         <Route path="/review" element={R(<Review />)} />

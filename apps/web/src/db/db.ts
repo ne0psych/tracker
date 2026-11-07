@@ -325,6 +325,30 @@ export interface BountySyncLog {
   message?: string;
 }
 
+// ---------- practice platforms ----------
+export type PracticePlatform = "leetcode" | "hackerrank" | "tryhackme" | "hackthebox";
+export interface PracticeProfile {
+  /** One profile per platform: id = platform. */
+  id: PracticePlatform;
+  platform: PracticePlatform;
+  handle: string;
+  /** HTB: api token + numeric id, stored on-device only. */
+  meta?: string;
+  lastStats?: string;
+  lastFetchedAt?: number;
+}
+export interface PracticeLog {
+  id: string;
+  platform: PracticePlatform;
+  date: string;
+  kind: string;
+  title: string;
+  difficulty?: string;
+  url?: string;
+  notes?: string;
+  createdAt: number;
+}
+
 export class Ne0Db extends Dexie {
   plans!: Table<Plan, string>;
   planBlocks!: Table<PlanBlock, string>;
@@ -358,6 +382,8 @@ export class Ne0Db extends Dexie {
   bountyReports!: Table<BountyReport, string>;
   bountyAccounts!: Table<BountyAccount, string>;
   bountySyncLog!: Table<BountySyncLog, number>;
+  practiceProfiles!: Table<PracticeProfile, string>;
+  practiceLogs!: Table<PracticeLog, string>;
 
   constructor() {
     super("ne0");
@@ -394,6 +420,10 @@ export class Ne0Db extends Dexie {
       bountyReports: "id, platform, lastActivityAt, [platform+reportRef]",
       bountyAccounts: "platform",
       bountySyncLog: "++id, platform, at",
+    });
+    this.version(2).stores({
+      practiceProfiles: "id, platform",
+      practiceLogs: "id, platform, date, [platform+date]",
     });
   }
 }
