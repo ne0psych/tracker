@@ -13,6 +13,7 @@ import { db } from "../db/db.js";
 import { disableSync, enableSync, isSyncEnabled, manifest, pull, push } from "../data/sync.js";
 import { useVault } from "../state/vault.js";
 import { useIdentity } from "../state/identity.js";
+import { MembersCard } from "../components/settings/members-card.js";
 import { Page, PageHeader } from "../ui/misc.js";
 import { Badge } from "../ui/badge.js";
 import { Button } from "../ui/button.js";
@@ -44,6 +45,7 @@ interface FsaDirHandle {
 export default function Settings(): JSX.Element {
   const navigate = useNavigate();
   const theme = useTheme();
+  const identity = useIdentity();
   const dash = useDashboard();
   const vault = useVault();
   const [appLock, setAppLock] = useState(false);
@@ -197,6 +199,14 @@ export default function Settings(): JSX.Element {
             </SettingRow>
           </CardContent>
         </Card>
+
+        {identity.role === "member" && (
+          <Callout tone="info">
+            You're signed in as a member — the bounty module is limited to the owner.
+          </Callout>
+        )}
+
+        {identity.role === "owner" && <MembersCard />}
 
         <AccessSessionsCard />
 

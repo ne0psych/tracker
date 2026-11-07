@@ -17,6 +17,8 @@ export interface DeviceSession {
 
 interface IdentityState {
   name: string | null;
+  role: "owner" | "member" | null;
+  userId: string | null;
   sessions: DeviceSession[] | null;
   loaded: boolean;
   refresh: () => Promise<void>;
@@ -27,24 +29,26 @@ interface IdentityState {
 
 export const useIdentity = create<IdentityState>((set) => ({
   name: null,
+  role: null,
+  userId: null,
   sessions: null,
   loaded: false,
   refresh: async () => {
     try {
       const res = await fetch("/__gate/me", { headers: { Accept: "application/json" } });
       if (!res.ok) {
-        set({ loaded: true, name: null, sessions: null });
+        set({ loaded: true, name: null, role: null, userId: null, sessions: null });
         return;
       }
-      const data = await res.json() as { name: string; sessions: DeviceSession[] };
-      set({ name: data.name, sessions: data.sessions, loaded: true });
+      const data = await res.json() as { name: string; role: "owner" | "member"; userId: string; sessions: DeviceSession[] };
+      set({ name: data.name, role: data.role, userId: data.userId, sessions: data.sessions, loaded: true });
     } catch {
       set({ loaded: true });
     }
   },
   logout: async () => {
     await fetch("/__gate/logout", { method: "POST" }).catch(() => {});
-    set({ name: null, sessions: null });
+    set({ name: null, role: null, userId: null, sessions: null });
     window.location.href = "/__gate";
   },
   revoke: async (id) => {

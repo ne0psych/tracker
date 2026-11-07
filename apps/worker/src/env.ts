@@ -1,7 +1,7 @@
 export interface Env {
   /** Static PWA assets (Workers Static Assets, SPA fallback). */
   ASSETS: Fetcher;
-  /** D1 — sync identity + sync index (Phase 5). */
+  /** D1 — identities, sessions, invites, sync manifest. */
   DB: D1Database;
   /** KV — general cache. */
   CACHE: KVNamespace;
@@ -11,6 +11,16 @@ export interface Env {
   BLOBS: R2Bucket;
   /** Set via `wrangler secret put SESSION_SECRET` (Phase 5). */
   SESSION_SECRET?: string;
-  /** Set via `wrangler secret put ACCESS_PASSPHRASE` — enables the private-access gate. */
+  /** Set via `wrangler secret put ACCESS_PASSPHRASE` — recovery key guarding setup + login. */
   ACCESS_PASSPHRASE?: string;
 }
+
+/** Hono context variables set by the gate middleware. */
+export interface Vars {
+  userId?: string;
+  role?: string;
+  /** Set by the sync API bearer auth. */
+  syncUserId?: string;
+}
+
+export type AppEnv = { Bindings: Env; Variables: Vars };

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { CornerDownLeft } from "lucide-react";
 import { cn } from "../../lib/utils.js";
-import { ALL_NAV_ITEMS } from "./nav.js";
+import { navForRole } from "./nav.js";
+import { useIdentity } from "../../state/identity.js";
 
 export function CommandPalette({
   open,
@@ -14,18 +15,19 @@ export function CommandPalette({
   onClose: () => void;
 }): JSX.Element | null {
   const navigate = useNavigate();
+  const role = useIdentity((s) => s.role);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const items = ALL_NAV_ITEMS;
+    const items = navForRole(role);
     if (!q) return items.slice(0, 9);
     return items
       .filter((i) => i.label.toLowerCase().includes(q))
       .slice(0, 9);
-  }, [query]);
+  }, [query, role]);
 
   useEffect(() => {
     if (open) {

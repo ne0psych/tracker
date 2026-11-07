@@ -11,7 +11,7 @@
  */
 
 import { Hono } from "hono";
-import type { Env } from "./env.js";
+import type { AppEnv, Env } from "./env.js";
 
 interface PlatformDef {
   /** Upstream API origin. */
@@ -31,7 +31,7 @@ const PLATFORMS: Record<string, PlatformDef> = {
 
 const HOURLY_LIMIT = 60;
 
-export const bountyProxy = new Hono<{ Bindings: Env }>();
+export const bountyProxy = new Hono<AppEnv>();
 
 async function rateLimited(env: Env, ip: string, platform: string): Promise<boolean> {
   const key = `rl:${platform}:${ip}:${Math.floor(Date.now() / 3_600_000)}`;

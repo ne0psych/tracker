@@ -8,7 +8,7 @@ import { useEffect, useState, type JSX } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Menu, Moon, Search, Sun } from "lucide-react";
 import { cn } from "../../lib/utils.js";
-import { ALL_NAV_ITEMS, MOBILE_TABS, NAV } from "./nav.js";
+import { MOBILE_TABS, NAV, navForRole, type NavItem } from "./nav.js";
 import { CommandPalette } from "./command-palette.js";
 import { Avatar } from "../../ui/misc.js";
 import { useIdentity } from "../../state/identity.js";
@@ -20,7 +20,7 @@ function NavLinkItem({
   active,
   onNavigate,
 }: {
-  item: (typeof NAV)[number]["items"][number];
+  item: NavItem;
   active: boolean;
   onNavigate?: () => void;
 }): JSX.Element {
@@ -45,6 +45,9 @@ function NavLinkItem({
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }): JSX.Element {
   const { pathname } = useLocation();
+  const role = useIdentity((s) => s.role);
+  const visible = NAV.map((g) => ({ ...g, items: g.items.filter((i) => role !== "member" || !i.ownerOnly) }))
+    .filter((g) => g.items.length > 0);
   return (
     <div className="flex h-full flex-col">
       <Link to="/" onClick={onNavigate} className="flex items-center gap-2.5 px-3 pb-5 pt-1">
@@ -54,7 +57,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }): JSX.Elemen
         <span className="text-[15px] font-bold tracking-tight">Ne0</span>
       </Link>
       <nav className="flex-1 space-y-5 overflow-y-auto px-3" aria-label="Primary">
-        {NAV.map((group, gi) => (
+        {visible.map((group, gi) => (
           <div key={group.label ?? `g${gi}`}>
             {group.label && (
               <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -125,7 +128,8 @@ export function AppShell({ children }: { children: React.ReactNode }): JSX.Eleme
     setMenuOpen(false);
   }, [pathname]);
 
-  const current = ALL_NAV_ITEMS.find(
+  const role = useIdentity((s) => s.role);
+  const current = navForRole(role).find(
     (i) => (i.to === "/" ? pathname === "/" : pathname.startsWith(i.to)),
   );
 
@@ -174,7 +178,7 @@ export function AppShell({ children }: { children: React.ReactNode }): JSX.Eleme
         className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
         aria-label="Primary"
       >
-        {MOBILE_TABS.map((t) => {
+        {MOBILE_TABS.filter((t) => role !== "member" || !t.ownerOnly).map((t) => {
           const Icon = t.icon;
           const active = t.to === "/" ? pathname === "/" : pathname.startsWith(t.to);
           return (

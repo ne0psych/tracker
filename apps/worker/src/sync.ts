@@ -10,7 +10,7 @@
  */
 
 import { Hono } from "hono";
-import type { Env } from "./env.js";
+import type { AppEnv, Env } from "./env.js";
 
 const MAX_BLOB_BYTES = 8 * 1024 * 1024;
 
@@ -27,36 +27,41 @@ async function rateLimited(env: Env, key: string, limit: number): Promise<boolea
   return false;
 }
 
-async function tokenAuth(c: { req: { header: (k: string) => string | undefined }; env: Env }): Promise<boolean> {
+async function tokenAuth(c: { req: { header: (k: string) => string | undefined }; env: Env }): Promise<string | null> {
   const auth = c.req.header("Authorization") ?? "";
-  if (!auth.startsWith("Bearer ")) return false;
+  if (!auth.startsWith("Bearer ")) return null;
   const hash = await sha256Hex(auth.slice(7));
-  const row = await c.env.DB.prepare("SELECT id FROM sync_tokens WHERE token_hash = ?").bind(hash).first();
-  return row !== null;
+  const row = await c.env.DB.prepare("SELECT user_id FROM sync_tokens WHERE token_hash = ?").bind(hash).first<{ user_id: string | null }>();
+  return row ? (row.user_id ?? "owner") : null;
 }
 
-export const syncApi = new Hono<{ Bindings: Env }>();
+export const syncApi = new Hono<AppEnv>();
 
 syncApi.use("*", async (c, next) => {
-  if (c.req.path === "/register") {
+  // c.req.path is the FULL path inside a mounted router.
+  if (c.req.path.endsWith("/register")) {
     return next();
   }
-  if (!(await tokenAuth(c))) {
+  const userId = await tokenAuth(c);
+  if (!userId) {
     return c.json({ error: "unauthorized" }, 401);
   }
+  c.set("syncUserId", userId);
   await next();
 });
 
-// Register a sync token. Rate-limited hard: this is an account-creation surface.
+// Register a sync token, bound to the signed-in user (gate middleware sets it).
 syncApi.post("/register", async (c) => {
+  const userId = c.get("userId");
+  if (!userId) return c.json({ error: "unauthorized" }, 401);
   const ip = c.req.header("CF-Connecting-IP") ?? "unknown";
   if (await rateLimited(c.env, `reg:${ip}`, 5)) {
     return c.json({ error: "rate_limited" }, 429);
   }
   const token = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const hash = await sha256Hex(token);
-  await c.env.DB.prepare("INSERT INTO sync_tokens (token_hash, label, created_at) VALUES (?, ?, ?)")
-    .bind(hash, "primary", Date.now())
+  await c.env.DB.prepare("INSERT INTO sync_tokens (token_hash, label, user_id, created_at) VALUES (?, ?, ?, ?)")
+    .bind(hash, "primary", userId, Date.now())
     .run();
   return c.json({ token }, 201, { "Cache-Control": "no-store" });
 });
@@ -69,8 +74,8 @@ syncApi.delete("/tokens", async (c) => {
 
 syncApi.get("/manifest", async (c) => {
   const { results } = await c.env.DB.prepare(
-    "SELECT device_id, updated_at, size FROM sync_blobs ORDER BY updated_at DESC",
-  ).all();
+    "SELECT device_id, updated_at, size FROM sync_blobs WHERE user_id = ? ORDER BY updated_at DESC",
+  ).bind(c.get("syncUserId")).all();
   return c.json({ devices: results }, { "Cache-Control": "no-store" } as never);
 });
 
@@ -90,9 +95,9 @@ syncApi.put("/push/:deviceId", async (c) => {
   }
   await c.env.BLOBS.put(`blobs/${deviceId}`, body);
   await c.env.DB.prepare(
-    "INSERT INTO sync_blobs (device_id, updated_at, size) VALUES (?, ?, ?) ON CONFLICT(device_id) DO UPDATE SET updated_at = excluded.updated_at, size = excluded.size",
+    "INSERT INTO sync_blobs (device_id, updated_at, size, user_id) VALUES (?, ?, ?, ?) ON CONFLICT(device_id) DO UPDATE SET updated_at = excluded.updated_at, size = excluded.size, user_id = excluded.user_id",
   )
-    .bind(deviceId, Date.now(), body.byteLength)
+    .bind(deviceId, Date.now(), body.byteLength, c.get("syncUserId"))
     .run();
   return c.json({ ok: true });
 });
@@ -102,6 +107,8 @@ syncApi.get("/pull/:deviceId", async (c) => {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(deviceId)) {
     return c.json({ error: "bad_device_id" }, 400);
   }
+  const meta = await c.env.DB.prepare("SELECT user_id FROM sync_blobs WHERE device_id = ?").bind(deviceId).first<{ user_id: string | null }>();
+  if (!meta || meta.user_id !== c.get("syncUserId")) return c.json({ error: "not_found" }, 404);
   const obj = await c.env.BLOBS.get(`blobs/${deviceId}`);
   if (!obj) return c.json({ error: "not_found" }, 404);
   return new Response(obj.body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -110,7 +117,7 @@ syncApi.get("/pull/:deviceId", async (c) => {
 syncApi.delete("/device/:deviceId", async (c) => {
   const deviceId = c.req.param("deviceId");
   await c.env.BLOBS.delete(`blobs/${deviceId}`);
-  await c.env.DB.prepare("DELETE FROM sync_blobs WHERE device_id = ?").bind(deviceId).run();
+  await c.env.DB.prepare("DELETE FROM sync_blobs WHERE device_id = ? AND user_id = ?").bind(deviceId, c.get("syncUserId")).run();
   return c.json({ ok: true });
 });
 

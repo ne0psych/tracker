@@ -6,6 +6,7 @@ import Onboarding from "./routes/Onboarding.js";
 import Today from "./routes/Today.js";
 import LockScreen, { isUnlocked, markLocked } from "./routes/Lock.js";
 import { AppShell } from "./components/shell/app-shell.js";
+import { useIdentity } from "./state/identity.js";
 
 // Route-level code splitting — Home/Onboarding/Today eager, rest on demand.
 const Plans = lazy(() => import("./routes/Plans.js"));
@@ -37,6 +38,13 @@ const BountyDetail = lazy(() => import("./routes/BountyDetail.js"));
 const BountyConnections = lazy(() => import("./routes/BountyConnections.js"));
 
 const R = (el: React.ReactNode) => <Suspense fallback={<div className="p-6" />}>{el}</Suspense>;
+
+/** Bounty module is owner-only — members land on the dashboard. */
+function OwnerOnly({ children }: { children: React.ReactNode }): JSX.Element {
+  const role = useIdentity((s) => s.role);
+  if (role === "member") return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
 
 export default function App() {
   const [onboardingDone, setOnboardingDone] = useState<boolean | null>(null);
@@ -101,9 +109,9 @@ export default function App() {
         <Route path="/settings" element={R(<Settings />)} />
         <Route path="/about" element={R(<About />)} />
         <Route path="/library" element={R(<Library />)} />
-        <Route path="/bounty" element={R(<Bounty />)} />
-        <Route path="/bounty/connections" element={R(<BountyConnections />)} />
-        <Route path="/bounty/:reportId" element={R(<BountyDetail />)} />
+        <Route path="/bounty" element={R(<OwnerOnly><Bounty /></OwnerOnly>)} />
+        <Route path="/bounty/connections" element={R(<OwnerOnly><BountyConnections /></OwnerOnly>)} />
+        <Route path="/bounty/:reportId" element={R(<OwnerOnly><BountyDetail /></OwnerOnly>)} />
         {/* old hub folded into the sidebar / mobile menu */}
         <Route path="/more" element={<Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />

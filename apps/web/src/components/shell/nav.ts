@@ -9,6 +9,8 @@ export interface NavItem {
   label: string;
   to: string;
   icon: LucideIcon;
+  /** Bounty module is owner-only (guide S28). */
+  ownerOnly?: boolean;
 }
 
 export interface NavGroup {
@@ -48,8 +50,8 @@ export const NAV: NavGroup[] = [
   {
     label: "Bounty",
     items: [
-      { label: "Bounty tracker", to: "/bounty", icon: Bug },
-      { label: "Connections", to: "/bounty/connections", icon: ShieldCheck },
+      { label: "Bounty tracker", to: "/bounty", icon: Bug, ownerOnly: true },
+      { label: "Connections", to: "/bounty/connections", icon: ShieldCheck, ownerOnly: true },
     ],
   },
   {
@@ -72,8 +74,14 @@ export const NAV: NavGroup[] = [
 export const MOBILE_TABS: NavItem[] = [
   { label: "Home", to: "/", icon: House },
   { label: "Today", to: "/today", icon: CalendarDays },
-  { label: "Bounty", to: "/bounty", icon: Bug },
+  { label: "Bounty", to: "/bounty", icon: Bug, ownerOnly: true },
   { label: "Journal", to: "/journal", icon: NotebookPen },
 ];
+
+/** Items visible for a role — members never see the bounty module. */
+export function navForRole(role: "owner" | "member" | null): NavItem[] {
+  const isOwner = role !== "member";
+  return ALL_NAV_ITEMS.filter((i) => isOwner || !i.ownerOnly);
+}
 
 export const ALL_NAV_ITEMS: NavItem[] = NAV.flatMap((g) => g.items);
