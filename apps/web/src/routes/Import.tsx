@@ -1,6 +1,8 @@
 /** S23 — Import (packs): parse → preview counts → add-only merge. */
 
 import { useRef, useState, type JSX } from "react";
+import { useNavigate } from "react-router-dom";
+import { Sparkles } from "lucide-react";
 import { Upload } from "lucide-react";
 import { countBackup, mergeBackup, type BackupDto, type ImportCounts } from "../data/backup.js";
 import { importPack, parsePack, type PackPreview } from "../data/packs.js";
@@ -12,6 +14,7 @@ import { Card, CardContent } from "../ui/card.js";
 import { Callout } from "../ui/misc.js";
 
 export default function Import(): JSX.Element {
+  const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
   const [dto, setDto] = useState<BackupDto | null>(null);
   const [counts, setCounts] = useState<ImportCounts | null>(null);
@@ -47,7 +50,11 @@ export default function Import(): JSX.Element {
 
   return (
     <Page>
-      <PageHeader title="Import" description="Add a plan pack or full backup. Records that already exist (same ids) are skipped." />
+      <PageHeader
+        title="Import"
+        description="Add a plan pack or full backup. Records that already exist (same ids) are skipped."
+        actions={<Button variant="secondary" onClick={() => navigate("/prompts")}><Sparkles className="size-4" /> AI prompts</Button>}
+      />
 
       <div className="space-y-4">
         <Card>
