@@ -11,8 +11,20 @@ const IV_LENGTH = 12;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/**
+ * Build AES-GCM params. Some engines reject `additionalData: undefined` when
+ * the property is explicitly present — so only set it when there is one.
+ */
+function gcmParams(iv: Uint8Array, aad?: string): AesGcmParams {
+  const params: AesGcmParams = { name: "AES-GCM", iv: iv as unknown as BufferSource };
+  if (aad !== undefined) {
+    params.additionalData = encoder.encode(aad) as unknown as BufferSource;
+  }
+  return params;
+}
+
 export async function importAesKey(raw: Uint8Array, usages: KeyUsage[]): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", raw as BufferSource, { name: "AES-GCM" }, false, usages);
+  return crypto.subtle.importKey("raw", raw as unknown as BufferSource, { name: "AES-GCM" }, false, usages);
 }
 
 export interface Sealed {
@@ -26,11 +38,7 @@ export async function sealBytes(
   aad?: string,
 ): Promise<Sealed> {
   const iv = randomBytes(IV_LENGTH);
-  const ct = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: iv as BufferSource, additionalData: aad ? encoder.encode(aad) : undefined },
-    key,
-    plaintext as BufferSource,
-  );
+  const ct = await crypto.subtle.encrypt(gcmParams(iv, aad), key, plaintext as unknown as BufferSource);
   return { iv: toB64(iv), ct: toB64(new Uint8Array(ct)) };
 }
 
@@ -40,13 +48,9 @@ export async function openBytes(
   aad?: string,
 ): Promise<Uint8Array> {
   const pt = await crypto.subtle.decrypt(
-    {
-      name: "AES-GCM",
-      iv: fromB64(sealed.iv) as BufferSource,
-      additionalData: aad ? encoder.encode(aad) : undefined,
-    },
+    gcmParams(fromB64(sealed.iv), aad),
     key,
-    fromB64(sealed.ct) as BufferSource,
+    fromB64(sealed.ct) as unknown as BufferSource,
   );
   return new Uint8Array(pt);
 }
