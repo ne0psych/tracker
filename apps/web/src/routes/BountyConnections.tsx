@@ -27,6 +27,8 @@ export default function BountyConnections(): JSX.Element {
   const [tokenFor, setTokenFor] = useState<BountyPlatform | null>(null);
   const [token, setToken] = useState("");
   const [handle, setHandle] = useState("");
+  const [unlockPass, setUnlockPass] = useState("");
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<BountyPlatform | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const vault = useVault();
@@ -43,16 +45,20 @@ export default function BountyConnections(): JSX.Element {
 
   async function saveToken() {
     if (!tokenFor || !token.trim()) return;
-    await db.bountyAccounts.put({
-      platform: tokenFor,
-      handle: handle.trim() || undefined,
-      credRef: undefined,
-      fetchMode: adapters[tokenFor]?.needsProxy === false ? "direct" : "proxy",
-    });
-    await storeCredential(tokenFor, token.trim());
-    setToken("");
-    setTokenFor(null);
-    setHandle("");
+    try {
+      await db.bountyAccounts.put({
+        platform: tokenFor,
+        handle: handle.trim() || undefined,
+        credRef: undefined,
+        fetchMode: adapters[tokenFor]?.needsProxy === false ? "direct" : "proxy",
+      });
+      await storeCredential(tokenFor, token.trim());
+      setToken("");
+      setTokenFor(null);
+      setHandle("");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not store the token.");
+    }
     refresh();
   }
 
@@ -149,10 +155,37 @@ export default function BountyConnections(): JSX.Element {
       </div>
 
       <Sheet open={tokenFor !== null} title={`Connect ${PLATFORMS.find((p) => p.key === tokenFor)?.label ?? ""}`} onClose={() => setTokenFor(null)}>
+        {!vault.hasBlob ? (
+          <Callout tone="warning">
+            Tokens are sealed in your vault — but no vault exists yet on this device. Open
+            <strong> Settings → Vault &amp; sync</strong>, create a vault passphrase, then come back and save the token.
+          </Callout>
+        ) : vault.dek === null ? (
+          <>
+            <Callout tone="warning">Vault is locked — unlock it here to seal the token.</Callout>
+            <Input type="password" placeholder="Vault passphrase" aria-label="Vault passphrase" value={unlockPass} onChange={(e) => setUnlockPass(e.target.value)} />
+            <Button variant="secondary" onClick={async () => {
+              const ok = await vault.unlock(unlockPass);
+              if (!ok) setErr("Wrong vault passphrase");
+              else { setErr(null); setUnlockPass(""); }
+            }}>
+              Unlock vault
+            </Button>
+          </>
+        ) : null}
+
+        {err && <Callout tone="destructive">{err}</Callout>}
         <Field label="Handle / username (optional)"><Input value={handle} onChange={(e) => setHandle(e.target.value)} /></Field>
         <Field label="API token (write-only, stored encrypted)"><Input type="password" value={token} onChange={(e) => setToken(e.target.value)} /></Field>
         <Callout tone="warning">Sealed with the vault DEK immediately, never displayed again, never written to plain settings or logs.</Callout>
-        <Button className="w-full" disabled={!token.trim()} onClick={saveToken}>Save token</Button>
+        <Button
+          className="w-full"
+          disabled={!token.trim() || !vault.hasBlob || vault.dek === null}
+          title={!vault.hasBlob || vault.dek === null ? "Unlock the vault first" : undefined}
+          onClick={saveToken}
+        >
+          Save token
+        </Button>
       </Sheet>
     </Page>
   );
