@@ -11,6 +11,7 @@ import { cn } from "../../lib/utils.js";
 import { ALL_NAV_ITEMS, MOBILE_TABS, NAV } from "./nav.js";
 import { CommandPalette } from "./command-palette.js";
 import { Avatar } from "../../ui/misc.js";
+import { useIdentity } from "../../state/identity.js";
 import { resolvedTheme, useTheme } from "../../state/theme.js";
 import { Sheet } from "../../ui/sheet.js";
 
@@ -103,6 +104,11 @@ export function AppShell({ children }: { children: React.ReactNode }): JSX.Eleme
   const { pathname } = useLocation();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const identity = useIdentity();
+  useEffect(() => {
+    identity.refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -155,7 +161,7 @@ export function AppShell({ children }: { children: React.ReactNode }): JSX.Eleme
               </kbd>
             </button>
             <Link to="/settings" aria-label="Settings" className="hidden sm:block">
-              <Avatar />
+              <Avatar name={identity.name ?? "N"} />
             </Link>
           </div>
         </header>

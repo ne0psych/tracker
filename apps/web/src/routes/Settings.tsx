@@ -12,6 +12,7 @@ import { exportBackup, triggerDownload } from "../data/backup.js";
 import { db } from "../db/db.js";
 import { disableSync, enableSync, isSyncEnabled, manifest, pull, push } from "../data/sync.js";
 import { useVault } from "../state/vault.js";
+import { useIdentity } from "../state/identity.js";
 import { Page, PageHeader } from "../ui/misc.js";
 import { Badge } from "../ui/badge.js";
 import { Button } from "../ui/button.js";
@@ -197,6 +198,8 @@ export default function Settings(): JSX.Element {
           </CardContent>
         </Card>
 
+        <AccessSessionsCard />
+
         <VaultSyncSection />
 
         {/* Streak */}
@@ -278,6 +281,83 @@ export default function Settings(): JSX.Element {
         )}
       </Sheet>
     </Page>
+  );
+}
+
+
+/** Access & sessions — identity name, device sessions (max 5), passphrase. */
+function AccessSessionsCard(): JSX.Element {
+  const identity = useIdentity();
+  const [pass, setPass] = useState("");
+  const [confirmPass, setConfirmPass] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    identity.refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <Card>
+      <CardContent className="grid gap-4 p-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-semibold">Access & sessions</p>
+            <p className="text-xs text-muted-foreground">
+              {identity.name ? `Signed in as ${identity.name}` : "Owner"} · up to 5 devices · 30-day sliding sessions
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => void identity.logout()}>Sign out</Button>
+        </div>
+
+        {identity.sessions && identity.sessions.length > 0 && (
+          <div className="overflow-hidden rounded-xl border border-border">
+            {identity.sessions.map((s) => (
+              <div key={s.id} className="flex items-center justify-between gap-3 border-b border-border px-3 py-2.5 last:border-0">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 truncate text-sm font-medium">
+                    {s.device}
+                    {s.current && <Badge variant="success">this device</Badge>}
+                  </p>
+                  <p className="font-mono text-xs text-muted-foreground">
+                    last active {new Date(s.last_seen).toLocaleString()} · expires {new Date(s.expires_at).toLocaleDateString()}
+                  </p>
+                </div>
+                {!s.current && (
+                  <Button variant="ghost" size="sm" onClick={() => void identity.revoke(s.id)}>Revoke</Button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="border-t border-border pt-4">
+          <p className="mb-2 text-sm font-medium">Change access passphrase</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Input type="password" placeholder="New passphrase (8+)" value={pass} onChange={(e) => setPass(e.target.value)} />
+            <Input type="password" placeholder="Confirm" value={confirmPass} onChange={(e) => setConfirmPass(e.target.value)} />
+          </div>
+          {msg && <Callout tone="info">{msg}</Callout>}
+          {err && <Callout tone="destructive">{err}</Callout>}
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mt-2"
+            disabled={pass.length < 8 || pass !== confirmPass}
+            onClick={async () => {
+              setMsg(null);
+              setErr(null);
+              const r = await identity.changePassphrase(pass, confirmPass);
+              if (r.ok) { setMsg("Passphrase changed — other devices sign in with the new one."); setPass(""); setConfirmPass(""); }
+              else setErr(r.error ?? "failed");
+            }}
+          >
+            Update passphrase
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 

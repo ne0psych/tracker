@@ -16,6 +16,7 @@ import { blocksForDate, habitsDueOn, minutesToHHMM, tasksForDate, activePlans, u
 import { loadStreakSettings, todayProgress } from "../data/points.js";
 import { setHabitLog, toggleTask } from "../data/tasks.js";
 import { useDashboard, type WidgetKey } from "../state/dashboard.js";
+import { useIdentity } from "../state/identity.js";
 import { Badge } from "../ui/badge.js";
 import { Button } from "../ui/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card.js";
@@ -52,6 +53,11 @@ function greeting(): string {
 export default function Home(): JSX.Element {
   const dash = useDashboard(); // hooks run unconditionally — before any early return
   const navigate = useNavigate();
+  const identity = useIdentity();
+  useEffect(() => {
+    identity.refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [data, setData] = useState<HomeData | null>(null);
 
   const today = toDateKey(new Date());
@@ -136,7 +142,9 @@ export default function Home(): JSX.Element {
           <p className="text-sm text-muted-foreground">
             {WEEKDAYS[now.getDay()]}, {MONTHS[now.getMonth()]} {now.getDate()}
           </p>
-          <h1 className="mt-0.5 text-2xl font-bold tracking-tight">{greeting()}</h1>
+          <h1 className="mt-0.5 text-2xl font-bold tracking-tight">
+            {greeting()}{identity.name ? `, ${identity.name}` : ""}
+          </h1>
         </div>
         <div className="flex gap-2">
           <Button size="sm" onClick={() => navigate("/today")}>
