@@ -29,7 +29,7 @@ export default function Review(): JSX.Element {
     const labs = await db.planLabs.toArray();
     const activePlans = await db.plans.toArray();
     const activeIds = new Set(activePlans.filter((p) => p.status === "active").map((p) => p.id));
-    setQuestions(labs.filter((l) => activeIds.has(l.planId)).map((l) => ({ id: l.id, title: l.title })));
+    setQuestions(labs.filter((l) => l.planId !== undefined && activeIds.has(l.planId)).map((l) => ({ id: l.id, title: l.title })));
 
     const start = isoWeekMonday(today);
     const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));

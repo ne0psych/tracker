@@ -20,7 +20,8 @@ export async function activePlans(): Promise<Plan[]> {
     .sort((a, b) => (a.startDate ?? "9999").localeCompare(b.startDate ?? "9999"));
 }
 
-/** Blocks scheduled on `date`: template blocks (date=null) + dated blocks. */
+/** Blocks scheduled on `date`: template blocks (date=null, incl. plan-less AI
+    imports) + dated blocks. Template blocks from inactive plans stay hidden. */
 export async function blocksForDate(date: string): Promise<PlanBlock[]> {
   const [dated, templates] = await Promise.all([
     db.planBlocks.where("date").equals(date).toArray(),
@@ -28,7 +29,7 @@ export async function blocksForDate(date: string): Promise<PlanBlock[]> {
   ]);
   const activeIds = new Set((await activePlans()).map((p) => p.id));
   return [...dated, ...templates]
-    .filter((b) => activeIds.has(b.planId))
+    .filter((b) => b.planId == null || activeIds.has(b.planId))
     .sort((a, b) => a.startMinutes - b.startMinutes);
 }
 

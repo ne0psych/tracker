@@ -1,98 +1,200 @@
-/** S24 — AI import prompts: 5 tabs, copy with confirmation, expandable viewer. */
+/**
+ * S24 — AI import prompts, driven by the bundled seed (ai-prompts.seed.json,
+ * verbatim runtime strings from the Android app). Copy a prompt → paste into
+ * any AI chat → paste the returned JSON block back here → preview → import.
+ */
 
-import { useState, type JSX } from "react";
-import { Check, Copy, Zap } from "lucide-react";
+import { useCallback, useEffect, useState, type JSX } from "react";
+import { Check, ClipboardPaste, Copy, Sparkles } from "lucide-react";
+import seedJson from "../data/seed/ai-prompts.seed.json";
+import { parsePack, importPack, type PackPreview } from "../data/packs.js";
 import { Page, PageHeader } from "../ui/misc.js";
-import { Callout } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
 import { Button } from "../ui/button.js";
-import { Tabs } from "../ui/tabs.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Textarea } from "../ui/input.js";
+import { Callout } from "../ui/misc.js";
+import { Sheet } from "../ui/sheet.js";
 import { cn } from "../lib/utils.js";
 
-const PROMPTS: { tab: string; text: string }[] = [
-  {
-    tab: "Full plan",
-    text: `You are helping me build a personal plan for Ne0, my offline personal operating system.
-Return ONLY valid JSON matching this shape (no markdown, no commentary):
-{
-  "plans": [{ "id": "string", "name": "string", "mission": "string", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "status": "active|upcoming|completed|archived", "locked": false }],
-  "planLabs": [{ "id": "string", "planId": "string", "title": "string", "done": false, "orderIndex": 0 }],
-  "planMilestones": [{ "id": "string", "planId": "string", "title": "string", "date": "YYYY-MM-DD", "done": false, "orderIndex": 0 }],
-  "planTopics": [{ "id": "string", "planId": "string", "title": "string", "orderIndex": 0, "current": false }],
-  "goals": [], "keyResults": [], "habits": [], "tasks": [], "planBlocks": []
+interface PromptTab {
+  id: string;
+  label: string;
+  prompt: string;
 }
-Rules: ids are unique slugs; planId references must resolve; dates are ISO; status is one of the listed values; orderIndex starts at 0 and increments.
-My plan: [DESCRIBE YOUR PLAN HERE]`,
-  },
-  {
-    tab: "Goals",
-    text: `Return ONLY valid JSON (no markdown):
-{ "goals": [{ "id": "string", "title": "string", "description": "string", "groupKey": "career|health|personal", "status": "active", "progressMode": "manual|keyResults", "manualProgress": 0, "targetDate": "YYYY-MM-DD" }], "keyResults": [{ "id": "string", "goalId": "string", "title": "string", "unit": "string", "currentValue": 0, "targetValue": 10, "done": false }] }
-Rules: key results only for goals with progressMode "keyResults"; unit is a short word like "books" or "kg".
-My goals: [DESCRIBE YOUR GOALS HERE]`,
-  },
-  {
-    tab: "Tasks",
-    text: `Return ONLY valid JSON (no markdown):
-{ "tasks": [{ "id": "string", "planId": null, "title": "string", "date": "YYYY-MM-DD", "done": false, "recurrenceJson": "" }] }
-Rules: recurrenceJson is "" | "daily" | '{"weekdays":[1..7]}' | '{"everyN":n,"anchor":"YYYY-MM-DD"}' (1=Monday..7=Sunday).
-My tasks: [LIST OR DESCRIBE YOUR TASKS HERE]`,
-  },
-  {
-    tab: "Habits",
-    text: `Return ONLY valid JSON (no markdown):
-{ "habits": [{ "id": "string", "name": "string", "description": "string", "colorKey": "slate|green|blue|purple|amber|pink|orange", "scheduleJson": "daily", "allowMinimal": false, "paused": false, "orderIndex": 0 }] }
-Rules: scheduleJson is "daily" | '{"weekdays":[1..7]}' | '{"everyN":n,"anchor":"YYYY-MM-DD"}'; allowMinimal=true when a shorter minimum session still counts.
-My habits: [DESCRIBE YOUR ROUTINES HERE]`,
-  },
-  {
-    tab: "Schedule",
-    text: `Return ONLY valid JSON (no markdown):
-{ "planBlocks": [{ "id": "string", "planId": "string", "kind": "block", "date": null, "title": "string", "startMinutes": 540, "durationMinutes": 60, "done": false, "minimal": false }] }
-Rules: date null = template block that repeats every day; a "YYYY-MM-DD" string pins it to one day; startMinutes is minutes from midnight (09:00 = 540).
-My typical day: [DESCRIBE YOUR DAILY SCHEDULE HERE]`,
-  },
-];
+
+const SEED = seedJson as unknown as { version: number; tabs: PromptTab[] };
 
 export default function Prompts(): JSX.Element {
-  const [tab, setTab] = useState(0);
+  const [tabIndex, setTabIndex] = useState(0);
   const [copied, setCopied] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const prompt = PROMPTS[tab]!;
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasted, setPasted] = useState("");
+  const [preview, setPreview] = useState<PackPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
 
-  async function copy() {
-    await navigator.clipboard.writeText(prompt.text);
+  const tab = SEED.tabs[tabIndex]!;
+
+  const copy = useCallback(async () => {
+    await navigator.clipboard.writeText(tab.prompt);
     navigator.vibrate?.(30);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  }, [tab.prompt]);
+
+  async function parse() {
+    setError(null);
+    setPreview(null);
+    setResult(null);
+    const parsed = parsePack(pasted);
+    if (!parsed) {
+      setError("No import pack found. Paste the JSON block the AI returned — it should contain \"packType\" and \"schemaVersion\".");
+      return;
+    }
+    setPreview(parsed.preview);
+  }
+
+  async function runImport() {
+    const parsed = parsePack(pasted);
+    if (!parsed) return;
+    setBusy(true);
+    try {
+      const r = await importPack(parsed.pack);
+      setResult(
+        `Imported ${r.added} new, updated ${r.updated} — stable ids, so re-running the same pack never duplicates.`
+        + (r.warnings.length ? ` Warnings: ${r.warnings.join(" ")}` : ""),
+      );
+      setPasted("");
+      setPreview(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Import failed.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
     <Page>
-      <PageHeader title="AI import prompts" description="Paste into any AI chat, fill the bracketed part, import the JSON it returns." />
+      <PageHeader
+        title="AI import prompts"
+        description={`Seed v${SEED.version} · verbatim from the Android app. Interview → JSON pack → import.`}
+      />
 
-      <Callout tone="primary" icon={Zap} className="mb-4">
-        The prompts return exactly the shape the importer accepts — no manual mapping needed.
-      </Callout>
+      <div className="space-y-4">
+        {/* Steps */}
+        <Card>
+          <CardContent className="grid gap-2 p-4 sm:grid-cols-4">
+            {[
+              ["1", "Copy a prompt below"],
+              ["2", "Paste it into any AI chat and answer its questions"],
+              ["3", "Copy the JSON block it returns"],
+              ["4", "Paste it back here and import"],
+            ].map(([n, text]) => (
+              <div key={n} className="flex items-start gap-2 text-sm">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 font-mono text-[11px] font-bold text-primary">{n}</span>
+                <span className="text-muted-foreground">{text}</span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
 
-      <Tabs tabs={PROMPTS.map((p) => p.tab)} value={prompt.tab} onChange={(t) => setTab(PROMPTS.findIndex((p) => p.tab === t))} className="mb-4" />
+        {/* Tabs */}
+        <div className="flex flex-wrap gap-1.5">
+          {SEED.tabs.map((t, i) => (
+            <button
+              key={t.id}
+              type="button"
+              aria-pressed={i === tabIndex}
+              onClick={() => setTabIndex(i)}
+              className={cn(
+                "rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
+                i === tabIndex ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
 
-      <pre
-        className={cn(
-          "overflow-hidden whitespace-pre-wrap rounded-xl border border-border bg-muted/40 p-4 font-mono text-xs leading-relaxed",
-          !expanded && "max-h-80 [mask-image:linear-gradient(to_bottom,black_75%,transparent)]",
-        )}
-      >
-        {prompt.text}
-      </pre>
+        {/* Prompt viewer */}
+        <Card>
+          <CardContent className="p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <Badge variant="outline" className="font-mono text-[10px]">{tab.id}</Badge>
+              <Badge variant="outline" className="font-mono text-[10px]">{tab.prompt.length.toLocaleString()} chars · verbatim</Badge>
+            </div>
+            <pre className="max-h-[26rem] overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-muted/40 p-4 font-mono text-xs leading-relaxed [mask-image:linear-gradient(to_bottom,black_92%,transparent)]">
+              {tab.prompt}
+            </pre>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button className="flex-1 sm:flex-none" onClick={copy}>
+                {copied ? <Check /> : <Copy />} {copied ? "Copied ✓" : `Copy ${tab.label} prompt`}
+              </Button>
+              <Button variant="secondary" onClick={() => { setPasteOpen(true); setError(null); setPreview(null); setResult(null); }}>
+                <ClipboardPaste /> Paste AI response
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
 
-      <div className="mt-4 flex gap-2">
-        <Button className="flex-1" onClick={copy}>
-          {copied ? <Check /> : <Copy />} {copied ? "Copied ✓" : "Copy prompt"}
-        </Button>
-        <Button variant="secondary" onClick={() => setExpanded(!expanded)}>
-          {expanded ? "Collapse" : "Expand"}
-        </Button>
+        <Callout tone="primary" icon={Sparkles}>
+          The AI interviews you first — answer its questions in the chat. It only outputs the JSON
+          pack once you confirm. Ids are stable, so re-importing an updated pack refreshes in place
+          without duplicates.
+        </Callout>
+
+        {result && <Callout tone="info">{result}</Callout>}
       </div>
+
+      {/* Paste-import sheet */}
+      <Sheet
+        open={pasteOpen}
+        title="Paste AI response"
+        description="The JSON block the AI returned — fences and surrounding text are fine."
+        onClose={() => setPasteOpen(false)}
+        wide
+      >
+        <Textarea
+          rows={10}
+          className="font-mono text-xs"
+          placeholder={'```json\n{\n  "packType": "plan",\n  "schemaVersion": 1,\n  ...\n}\n```'}
+          value={pasted}
+          onChange={(e) => setPasted(e.target.value)}
+          aria-label="Pasted AI response"
+        />
+        {error && <Callout tone="destructive">{error}</Callout>}
+
+        {preview && (
+          <div className="rounded-xl border border-primary/30 bg-primary/5 p-4">
+            <div className="mb-2 flex items-center gap-2">
+              <Badge>{preview.packType} pack</Badge>
+              {preview.name && <span className="text-sm font-semibold">{preview.name}</span>}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {preview.counts.map((c) => (
+                <Badge key={c.label} variant="outline">{c.label}: {c.n}</Badge>
+              ))}
+            </div>
+            {preview.warnings.length > 0 && (
+              <ul className="mt-3 space-y-1 text-xs text-muted-foreground">
+                {preview.warnings.map((w, i) => <li key={i}>· {w}</li>)}
+              </ul>
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <Button variant="secondary" onClick={() => setPasteOpen(false)}>Cancel</Button>
+          <Button onClick={parse} disabled={!pasted.trim()}>Parse</Button>
+        </div>
+        {preview && (
+          <Button className="w-full" disabled={busy} onClick={runImport}>
+            {busy ? "Importing…" : `Import ${preview.counts.reduce((n, c) => n + c.n, 0)} items (add-only)`}
+          </Button>
+        )}
+      </Sheet>
     </Page>
   );
 }

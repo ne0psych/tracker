@@ -18,7 +18,7 @@ export interface Plan {
 }
 export interface PlanBlock {
   id: string;
-  planId: string;
+  planId?: string;
   kind: string;
   /** null = daily template block; otherwise a specific `yyyy-MM-dd`. */
   date?: string | null;
@@ -33,14 +33,14 @@ export interface PlanBlock {
 }
 export interface PlanLab {
   id: string;
-  planId: string;
+  planId?: string;
   title: string;
   done: boolean;
   orderIndex: number;
 }
 export interface PlanMilestone {
   id: string;
-  planId: string;
+  planId?: string;
   title: string;
   date?: string;
   done: boolean;
@@ -50,7 +50,7 @@ export interface PlanMilestone {
 }
 export interface PlanTopic {
   id: string;
-  planId: string;
+  planId?: string;
   title: string;
   orderIndex: number;
   current: boolean;
@@ -81,6 +81,8 @@ export interface Goal {
   progressMode: "manual" | "keyResults";
   manualProgress: number;
   targetDate?: string;
+  /** AI-pack field (non-indexed) */
+  planId?: string | null;
 }
 export interface KeyResult {
   id: string;
@@ -117,9 +119,14 @@ export interface Task {
   id: string;
   planId?: string;
   title: string;
+  description?: string;
   date?: string;
   done: boolean;
   recurrenceJson: string;
+  /** AI-pack fields (non-indexed) */
+  groupKey?: string | null;
+  goalId?: string | null;
+  priority?: number;
 }
 export interface JournalEntry {
   date: string;

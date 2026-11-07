@@ -3,7 +3,10 @@
 import { useRef, useState, type JSX } from "react";
 import { Upload } from "lucide-react";
 import { countBackup, mergeBackup, type BackupDto, type ImportCounts } from "../data/backup.js";
+import { importPack, parsePack, type PackPreview } from "../data/packs.js";
+import type { NormalizedPack } from "@ne0/domain";
 import { Page, PageHeader, EmptyState } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
 import { Button } from "../ui/button.js";
 import { Card, CardContent } from "../ui/card.js";
 import { Callout } from "../ui/misc.js";
@@ -12,17 +15,28 @@ export default function Import(): JSX.Element {
   const fileRef = useRef<HTMLInputElement>(null);
   const [dto, setDto] = useState<BackupDto | null>(null);
   const [counts, setCounts] = useState<ImportCounts | null>(null);
+  const [pack, setPack] = useState<PackPreview | null>(null);
+  const [packData, setPackData] = useState<NormalizedPack | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+  const [success, setSuccess] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function onFile(file: File) {
     setError(null);
-    setSuccess(false);
+    setSuccess(null);
     setDto(null);
     setCounts(null);
+    setPack(null);
+    setPackData(null);
     try {
-      const parsed = JSON.parse(await file.text()) as BackupDto;
+      const text = await file.text();
+      const packParsed = parsePack(text);
+      if (packParsed) {
+        setPack(packParsed.preview);
+        setPackData(packParsed.pack);
+        return;
+      }
+      const parsed = JSON.parse(text) as BackupDto;
       if (!parsed.schemaVersion) throw new Error("This doesn't look like a Ne0 pack or backup (missing schemaVersion).");
       setDto(parsed);
       setCounts(countBackup(parsed));
@@ -49,7 +63,46 @@ export default function Import(): JSX.Element {
         <input ref={fileRef} type="file" accept=".json,.txt" hidden onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
 
         {error && <Callout tone="destructive">{error}</Callout>}
-        {success && <Callout tone="info">Import complete — your data was added.</Callout>}
+        {success && <Callout tone="info">{success}</Callout>}
+
+        {pack && (
+          <Card className="border-primary/30">
+            <CardContent className="grid gap-3 p-4">
+              <div className="flex items-center gap-2">
+                <Badge variant="default">{pack.packType} pack</Badge>
+                {pack.name && <span className="text-sm font-semibold">{pack.name}</span>}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {pack.counts.map((c) => <Badge key={c.label} variant="outline">{c.label}: {c.n}</Badge>)}
+              </div>
+              <Callout tone="info">Nothing existing will be changed — stable ids update in place.</Callout>
+              {pack.warnings.length > 0 && (
+                <ul className="space-y-1 text-xs text-muted-foreground">
+                  {pack.warnings.map((w, i) => <li key={i}>· {w}</li>)}
+                </ul>
+              )}
+              <Button
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    if (!packData) throw new Error("Pack lost — re-choose the file.");
+                    const r = await importPack(packData);
+                    setSuccess(`Pack imported: ${r.added} new, ${r.updated} updated.`);
+                    setPack(null);
+                    setPackData(null);
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : "Import failed.");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Import pack (add-only)
+              </Button>
+            </CardContent>
+          </Card>
+        )}
 
         {dto && counts && (
           <Card className="border-primary/30">
@@ -65,7 +118,7 @@ export default function Import(): JSX.Element {
                     setBusy(true);
                     try {
                       await mergeBackup(dto);
-                      setSuccess(true);
+                      setSuccess("Pack imported.");
                       setDto(null);
                     } catch (e) {
                       setError(e instanceof Error ? e.message : "Import failed.");

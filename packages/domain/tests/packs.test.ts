@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import { extractPack, mapSchedule, normalizePack, type RawPack } from "../src/index.js";
+
+const PLAN_PACK: RawPack = {
+  packType: "plan",
+  schemaVersion: 1,
+  name: "OSCP sprint",
+  plans: [{
+    id: "oscp-plan", name: "OSCP sprint", mission: "Cert by January.",
+    startDate: "2026-11-07", endDate: "2027-01-31", status: "active", locked: false,
+  }],
+  tracks: [{ id: "bscp", name: "BSCP", colorKey: "bscp", orderIndex: 0 }],
+  milestones: [
+    { id: "ms-1", planId: "oscp-plan", label: "Finish labs", date: "2026-12-20", done: false, orderIndex: 0 },
+    { id: "ms-2", planId: "oscp-plan", label: "Exam attempt", date: null, whenLabel: "Jan 2027", done: false, orderIndex: 1 },
+  ],
+  phases: [{ id: "phase-1", planId: "oscp-plan", tag: "Stage 1", title: "Enumeration", whenLabel: "Nov", orderIndex: 0, done: false }],
+  planEntries: [
+    { id: "pe-vision-1", planId: "oscp-plan", kind: "vision", groupKey: "vision", orderIndex: 0, title: "Certified by Jan", boolFlag: false },
+    { id: "pe-pri-1", planId: "oscp-plan", kind: "priority", groupKey: "priorities", orderIndex: 0, title: "Labs over videos", subtitle: "Highest", num1: 1 },
+    { id: "pe-month-1", planId: "oscp-plan", kind: "month_row", groupKey: "Nov 7–30", orderIndex: 0, title: "Enumeration grind", meta: null },
+  ],
+  dayTemplates: [{
+    id: "office-day", planId: "oscp-plan", name: "Office day", shortName: "Office",
+    meta: "Mon / Thu", rule: "{\"type\":\"weekdays\",\"days\":[1,4,5]}", orderIndex: 0,
+  }],
+  templateBlocks: [
+    { id: "office-day:0", templateId: "office-day", startMinutes: 300, timeLabel: "05:00", kind: "fit", trackId: null, title: "Gym", description: "", orderIndex: 0 },
+    { id: "office-day:1", templateId: "office-day", startMinutes: 390, timeLabel: "06:30", kind: "bscp", trackId: "bscp", title: "Labs", description: "", orderIndex: 1 },
+  ],
+  habits: [{
+    id: "habit-wake", name: "Wake at 5", description: "5 AM", trackId: null,
+    schedule: "{\"type\":\"daily\"}", colorKey: "alert", allowMinimal: true, paused: false, archived: false, orderIndex: 0,
+  }],
+  goals: [{
+    id: "goal-oscp", title: "OSCP certified", description: "Pass the exam", planId: "oscp-plan",
+    groupKey: "career", targetDate: null, status: "active", progressMode: "manual", manualProgress: 0, orderIndex: 0,
+  }],
+  keyResults: [],
+  tasks: [{
+    id: "task-scan", title: "Finish lab machines", description: "Pages 12-40", date: null, done: false,
+    planId: "oscp-plan", trackId: null, goalId: "goal-oscp", groupKey: "Labs", priority: 0, orderIndex: 0,
+  }],
+};
+
+describe("pack extraction (S24 paste flow)", () => {
+  it("parses raw JSON", () => {
+    expect(extractPack(JSON.stringify(PLAN_PACK))?.packType).toBe("plan");
+  });
+
+  it("parses a fenced ```json block surrounded by chatter", () => {
+    const text = `Here's your pack!\n\n\`\`\`json\n${JSON.stringify(PLAN_PACK)}\n\`\`\`\n\nLet me know if you want changes.`;
+    expect(extractPack(text)?.name).toBe("OSCP sprint");
+  });
+
+  it("returns null for non-pack JSON", () => {
+    expect(extractPack(JSON.stringify({ foo: 1 }))).toBeNull();
+    expect(extractPack("not json at all")).toBeNull();
+  });
+});
+
+describe("schedule mapping", () => {
+  it("maps every Android schedule shape to the web vocabulary", () => {
+    expect(mapSchedule("{\"type\":\"daily\"}")).toBe("daily");
+    expect(mapSchedule("{\"type\":\"weekdays\",\"days\":[1,4,5]}")).toBe(JSON.stringify({ weekdays: [1, 4, 5] }));
+    const everyN = JSON.parse(mapSchedule("{\"type\":\"every_n_days\",\"n\":3,\"anchor\":\"2026-11-07\"}")) as { everyN: number; anchor: string };
+    expect(everyN.everyN).toBe(3);
+    expect(everyN.anchor).toBe("2026-11-07");
+    expect(mapSchedule(undefined)).toBe("daily");
+    expect(mapSchedule("garbage")).toBe("daily");
+  });
+});
+
+describe("pack normalization", () => {
+  const normalized = normalizePack(PLAN_PACK);
+
+  it("maps the plan with dates and status", () => {
+    expect(normalized.plans).toHaveLength(1);
+    const p = normalized.plans[0]!;
+    expect(p.id).toBe("oscp-plan");
+    expect(p.status).toBe("active");
+    expect(p.mission).toBe("Cert by January.");
+  });
+
+  it("keeps uncertain dates in milestone titles (never invents dates)", () => {
+    expect(normalized.milestones[0]!.title).toBe("Finish labs");
+    expect(normalized.milestones[0]!.date).toBe("2026-12-20");
+    expect(normalized.milestones[1]!.title).toBe("Exam attempt (Jan 2027)");
+    expect(normalized.milestones[1]!.date).toBeUndefined();
+  });
+
+  it("maps phases and roadmap-ish entries into topics", () => {
+    const titles = normalized.topics.map((t) => t.title);
+    expect(titles).toContain("Stage 1 · Enumeration (Nov)");
+    expect(titles).toContain("Enumeration grind (Nov 7–30)");
+  });
+
+  it("maps vision + priority entries into checklist items", () => {
+    expect(normalized.labs.map((l) => l.title)).toContain("Certified by Jan");
+    expect(normalized.labs.map((l) => l.title)).toContain("#1 Labs over videos — Highest");
+  });
+
+  it("derives block durations from the next block and prefixes track/template", () => {
+    expect(normalized.blocks).toHaveLength(2);
+    const gym = normalized.blocks.find((b) => b.id === "office-day:0")!;
+    expect(gym.startMinutes).toBe(300);
+    expect(gym.durationMinutes).toBe(90); // 05:00 → 06:30
+    expect(gym.title).toBe("Office · Gym");
+    const labs = normalized.blocks.find((b) => b.id === "office-day:1")!;
+    expect(labs.durationMinutes).toBe(60); // last block
+    expect(labs.title).toBe("[BSCP] Office · Labs");
+  });
+
+  it("warns that weekday template rules import as daily blocks", () => {
+    expect(normalized.warnings.some((w) => w.includes("every-day blocks"))).toBe(true);
+    expect(normalized.warnings.some((w) => w.includes("Tracks"))).toBe(true);
+  });
+
+  it("maps Android habit colors + schedules", () => {
+    expect(normalized.habits[0]!.colorKey).toBe("orange"); // "alert"
+    expect(normalized.habits[0]!.scheduleJson).toBe("daily");
+  });
+
+  it("preserves stable ids so re-import updates in place", () => {
+    const again = normalizePack(PLAN_PACK);
+    expect(again.tasks[0]!.id).toBe(normalized.tasks[0]!.id);
+    expect(normalized.tasks[0]!.goalId).toBe("goal-oscp");
+    expect(normalized.goals[0]!.planId).toBe("oscp-plan");
+  });
+
+  it("normalizes every pack type without lists cleanly", () => {
+    const empty = normalizePack({ packType: "tasks", schemaVersion: 1, tasks: [] });
+    expect(empty.tasks).toHaveLength(0);
+    expect(empty.warnings).toHaveLength(0);
+  });
+});
