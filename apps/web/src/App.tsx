@@ -36,7 +36,6 @@ const About = lazy(() => import("./routes/About.js"));
 const Library = lazy(() => import("./routes/Library.js"));
 const Bounty = lazy(() => import("./routes/Bounty.js"));
 const BountyDetail = lazy(() => import("./routes/BountyDetail.js"));
-const BountyConnections = lazy(() => import("./routes/BountyConnections.js"));
 
 const R = (el: React.ReactNode) => <Suspense fallback={<div className="p-6" />}>{el}</Suspense>;
 
@@ -112,7 +111,6 @@ export default function App() {
         <Route path="/about" element={R(<About />)} />
         <Route path="/library" element={R(<Library />)} />
         <Route path="/bounty" element={R(<OwnerOnly><Bounty /></OwnerOnly>)} />
-        <Route path="/bounty/connections" element={R(<OwnerOnly><BountyConnections /></OwnerOnly>)} />
         <Route path="/bounty/:reportId" element={R(<OwnerOnly><BountyDetail /></OwnerOnly>)} />
         {/* old hub folded into the sidebar / mobile menu */}
         <Route path="/more" element={<Navigate to="/" replace />} />

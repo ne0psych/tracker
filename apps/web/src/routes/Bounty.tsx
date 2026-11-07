@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "rea
 import { useNavigate } from "react-router-dom";
 import { Bug, ChevronRight, Plus, Upload } from "lucide-react";
 import { db, type BountyPlatform, type BountyReport, type BountyStatus } from "../db/db.js";
-import { fetchPlatform, importBountyFile, PLATFORMS, upsertReports } from "../data/bounty.js";
+import { importBountyFile, PLATFORMS, upsertReports } from "../data/bounty.js";
 import { Page, PageHeader, EmptyState } from "../ui/misc.js";
 import { Badge } from "../ui/badge.js";
 import { Button } from "../ui/button.js";
@@ -48,7 +48,6 @@ export default function Bounty(): JSX.Element {
   const [query, setQuery] = useState("");
   const [platform, setPlatform] = useState<BountyPlatform | null>(null);
   const [status, setStatus] = useState<BountyStatus | null>(null);
-  const [fetching, setFetching] = useState<BountyPlatform | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [manual, setManual] = useState<Partial<BountyReport> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -93,32 +92,15 @@ export default function Bounty(): JSX.Element {
     refresh();
   }
 
-  async function doFetch(p: BountyPlatform) {
-    setFetching(p);
-    setNote(null);
-    try {
-      const r = await fetchPlatform(p);
-      setNote(`${p}: fetched — ${r.added} new, ${r.updated} updated.`);
-      refresh();
-    } catch (e) {
-      setNote(`${p}: ${e instanceof Error ? e.message : "fetch failed"}`);
-    } finally {
-      setFetching(null);
-    }
-  }
-
   return (
     <Page wide>
       <PageHeader
         title="Bounty tracker"
         description="Every finding, submission and payout across platforms."
         actions={
-          <>
-            <Button variant="secondary" onClick={() => navigate("/bounty/connections")}>Connections</Button>
-            <Button onClick={() => setManual({ platform: "custom", reportRef: "", title: "", severity: "medium", status: "new", source: "manual" })}>
-              <Plus /> Add report
-            </Button>
-          </>
+          <Button onClick={() => setManual({ platform: "custom", reportRef: "", title: "", severity: "medium", status: "new", source: "manual" })}>
+            <Plus /> Add report
+          </Button>
         }
       />
 
@@ -170,11 +152,6 @@ export default function Bounty(): JSX.Element {
             ))}
           </div>
           <div className="flex flex-wrap gap-2">
-            {PLATFORMS.filter((p) => p.key !== "buck4bug").map((p) => (
-              <Button key={p.key} variant="outline" size="sm" disabled={fetching !== null} onClick={() => doFetch(p.key)}>
-                {fetching === p.key ? "Fetching…" : `Fetch ${p.label.split(" ")[0]}`}
-              </Button>
-            ))}
             <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()}>
               <Upload /> Import file
             </Button>

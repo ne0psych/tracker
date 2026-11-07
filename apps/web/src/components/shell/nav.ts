@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   BookOpen, Bug, CalendarDays, ChartNoAxesColumn, Flame, FolderOpen,
-  Goal, House, Lightbulb, NotebookPen, PenLine, Search, Settings, ShieldCheck,
+  Goal, House, Lightbulb, NotebookPen, PenLine, Search, Settings,
   Sparkles, StickyNote, Timer, TrendingUp, Upload, Bell, Download, Braces,
   CircleCheck,
 } from "lucide-react";
@@ -58,7 +58,6 @@ export const NAV: NavGroup[] = [
     label: "Bounty",
     items: [
       { label: "Bounty tracker", to: "/bounty", icon: Bug, ownerOnly: true },
-      { label: "Connections", to: "/bounty/connections", icon: ShieldCheck, ownerOnly: true },
     ],
   },
   {
