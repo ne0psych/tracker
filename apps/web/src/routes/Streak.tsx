@@ -1,20 +1,21 @@
 /**
- * S09 — Day streak. Hero StreakBadge 96dp + display count + «day streak» +
- * mono «Best n · n freeze(s) in stock». This week: 7 day dots, points bar,
- * «How it's counted» sheet with the exact §7.1 rules table. Freezes card.
- * Settings: goal chips (Light 10/Steady 20/Serious 40), rest weekdays (max 2,
- * 3rd tap ignored + warning), auto-freeze switch, day start 00:00–05:00,
- * evening reminder. Footer info callout hidden once today's goal is met.
+ * S09 — Streak: hero, week dots, rules sheet, freezes, settings
+ * (goal chips, rest weekdays max 2, auto-freeze, day start, reminder).
  */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { computeStreak, isoWeekMonday, toDateKey } from "@ne0/domain";
-import { Button, Callout, StreakBadge, SwitchRow, TopBar } from "@ne0/neo-ui";
+import { computeStreak, isoWeekMonday, toDateKey, type StreakGoal } from "@ne0/domain";
+import { Flame, Snowflake } from "lucide-react";
 import { db } from "../db/db.js";
 import { loadStreakSettings, todayProgress } from "../data/points.js";
-import { PointsBar, Sheet, WeekDots } from "../components/bits.js";
-import type { StreakGoal } from "@ne0/domain";
+import { Page, PageHeader, Progress } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Switch } from "../ui/switch.js";
+import { Sheet } from "../ui/sheet.js";
+import { Callout } from "../ui/misc.js";
+import { cn } from "../lib/utils.js";
 
 const RULES: [string, string][] = [
   ["Schedule block completed", "+10 (15-min session +7)"],
@@ -24,9 +25,9 @@ const RULES: [string, string][] = [
   ["Journal entry (three lines)", "+5"],
   ["Weekly review completed", "+15 (counts on its week)"],
 ];
+const WD = ["M", "T", "W", "T", "F", "S", "S"];
 
 export default function Streak(): JSX.Element {
-  const navigate = useNavigate();
   const today = toDateKey(new Date());
   const [summary, setSummary] = useState<{ current: number; best: number; freezesInStock: number; days: { date: string; status: "kept" | "missed" | "rest" | "frozen" }[] } | null>(null);
   const [points, setPoints] = useState({ points: 0, goal: 20 });
@@ -36,13 +37,7 @@ export default function Streak(): JSX.Element {
 
   const refresh = useCallback(async () => {
     const [s, history, p] = await Promise.all([loadStreakSettings(), db.streakDays.toArray(), todayProgress()]);
-    setSettings({
-      goal: s.goal,
-      autoFreeze: s.autoFreeze,
-      dayStartHour: s.dayStartHour,
-      restWeekdays: s.restWeekdays,
-      reminderOn: s.reminderOn,
-    });
+    setSettings({ goal: s.goal, autoFreeze: s.autoFreeze, dayStartHour: s.dayStartHour, restWeekdays: s.restWeekdays, reminderOn: s.reminderOn });
     const r = computeStreak(history.map((d) => ({ date: d.date, points: d.points })), s, today);
     setSummary({ current: r.current, best: r.best, freezesInStock: r.freezesInStock, days: r.days });
     setPoints(p);
@@ -54,176 +49,190 @@ export default function Streak(): JSX.Element {
 
   async function persist(next: typeof settings) {
     setSettings(next);
-    await db.streakSettings.put({
-      id: "singleton",
-      goal: next.goal,
-      autoFreeze: next.autoFreeze,
-      dayStartHour: next.dayStartHour,
-      restWeekdays: next.restWeekdays,
-      reminderOn: next.reminderOn,
-    });
+    await db.streakSettings.put({ id: "singleton", goal: next.goal, autoFreeze: next.autoFreeze, dayStartHour: next.dayStartHour, restWeekdays: next.restWeekdays, reminderOn: next.reminderOn });
     refresh();
   }
 
-  // This week Mon..today
   const monday = isoWeekMonday(today);
-  const weekDays = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date(new Date(`${monday}T00:00:00`).getTime() + i * 86_400_000);
-    return toDateKey(date);
-  });
+  const weekDays = Array.from({ length: 7 }, (_, i) => toDateKey(new Date(new Date(`${monday}T00:00:00`).getTime() + i * 86_400_000)));
 
   return (
-    <div className="neo-screen">
-      <TopBar variant="sub" title="Day streak" onBack={() => navigate("/")} />
-      <div className="neo-content">
-        {summary && (
-          <div className="neo-card" style={{ display: "grid", justifyItems: "center", gap: "var(--sp-s)", textAlign: "center" }}>
-            <StreakBadge count={summary.current} size={96} />
-            <span className="neo-title" style={{ fontSize: 56, lineHeight: "60px" }}>{summary.current}</span>
-            <span className="neo-mono-body">day streak</span>
-            <span className="neo-mono-label">BEST {summary.best} · {summary.freezesInStock} FREEZE(S) IN STOCK</span>
-          </div>
-        )}
+    <Page>
+      <PageHeader title="Day streak" description="Consecutive kept or frozen days." />
 
-        <div className="neo-card">
-          <span className="neo-mono-label">THIS WEEK</span>
-          <div style={{ marginTop: "var(--sp-m)" }}>
-            <WeekDots
-              today={today}
-              days={weekDays.map((d) => ({
-                date: d,
-                status: summary?.days.find((x) => x.date === d)?.status ?? "missed",
-              }))}
-            />
-          </div>
-          <div style={{ marginTop: "var(--sp-m)" }}>
-            <PointsBar points={points.points} goal={points.goal} />
-          </div>
-          <button type="button" className="neo-section-header__action" style={{ margin: "var(--sp-s) auto 0", display: "block" }} onClick={() => setRulesOpen(true)}>
-            How it's counted ›
-          </button>
-        </div>
+      <div className="grid gap-4 sm:grid-cols-[1fr_1.4fr]">
+        {/* Hero */}
+        <Card className="border-primary/25">
+          <CardContent className="flex flex-col items-center gap-2 py-8 text-center">
+            <Flame className={cn("size-14", summary && summary.current > 0 ? "text-primary" : "text-muted-foreground/40")} />
+            <p className="text-5xl font-bold tabular-nums">{summary?.current ?? 0}</p>
+            <p className="text-sm text-muted-foreground">day streak</p>
+            <Badge variant="outline" className="font-mono">BEST {summary?.best ?? 0} · {summary?.freezesInStock ?? 0} ❄ IN STOCK</Badge>
+          </CardContent>
+        </Card>
 
-        <div className="neo-card">
-          <div style={{ display: "flex", gap: "var(--sp-m)", alignItems: "center" }}>
-            <span style={{ fontSize: 28 }}>{summary && summary.freezesInStock > 0 ? "❄️" : "❄"}</span>
-            <div>
-              <span style={{ fontWeight: 700 }}>Freezes</span>
-              <p className="neo-list-row__subtitle" style={{ margin: 0 }}>
-                Earn one per 7 kept days — stock holds 2. A frozen day keeps the streak but shows ❄.
+        <div className="space-y-4">
+          {/* This week */}
+          <Card>
+            <CardContent className="p-5">
+              <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">This week</p>
+              <div className="flex justify-between">
+                {weekDays.map((d) => {
+                  const st = summary?.days.find((x) => x.date === d)?.status ?? "missed";
+                  return (
+                    <div key={d} className="flex flex-col items-center gap-1">
+                      <div
+                        title={`${d} · ${st}`}
+                        className={cn(
+                          "grid size-9 place-items-center rounded-full border text-sm font-bold",
+                          d === today ? "border-primary" : "border-border",
+                          st === "kept" && "bg-emerald-500/15 text-emerald-500",
+                          st === "frozen" && "bg-sky-500/15 text-sky-400",
+                        )}
+                      >
+                        {st === "kept" ? "✓" : st === "frozen" ? <Snowflake className="size-3.5" /> : st === "rest" ? "–" : ""}
+                      </div>
+                      <span className="font-mono text-[10px] text-muted-foreground">{d.slice(8)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-4">
+                <div className="mb-1.5 flex justify-between text-xs text-muted-foreground">
+                  <span>{points.points} / {points.goal} pts</span>
+                  <button type="button" className="font-medium text-primary" onClick={() => setRulesOpen(true)}>How it's counted ›</button>
+                </div>
+                <Progress value={points.goal ? points.points / points.goal : 0} />
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Freezes */}
+          <Card>
+            <CardContent className="flex items-center gap-3 p-4">
+              <Snowflake className="size-6 text-sky-400" />
+              <p className="text-sm text-muted-foreground">
+                <span className="font-semibold text-foreground">Freezes</span> — earn one per 7 kept days, stock holds 2.
+                A frozen day keeps the streak but shows ❄.
               </p>
-            </div>
-          </div>
+            </CardContent>
+          </Card>
         </div>
+      </div>
 
-        <div className="neo-card" style={{ display: "grid", gap: "var(--sp-m)" }}>
-          <span className="neo-mono-label">SETTINGS</span>
-          <div>
-            <span className="neo-field__label">Daily points goal</span>
-            <div style={{ display: "flex", gap: "var(--sp-s)", marginTop: "var(--sp-xs)" }}>
-              {([["Light", 10], ["Steady", 20], ["Serious", 40]] as const).map(([label, value]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={`neo-chip ${settings.goal === value ? "neo-chip--selected" : ""}`}
-                  aria-pressed={settings.goal === value}
-                  onClick={() => persist({ ...settings, goal: value as StreakGoal })}
-                >
-                  {label} ({value})
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <span className="neo-field__label">Rest weekdays (max 2)</span>
-            <div style={{ display: "flex", gap: "var(--sp-s)", marginTop: "var(--sp-xs)" }}>
-              {["M", "T", "W", "T", "F", "S", "S"].map((label, i) => {
-                const day = i + 1;
-                const on = settings.restWeekdays.includes(day);
-                return (
+      {/* Settings */}
+      <h2 className="mb-2 mt-8 text-sm font-semibold text-muted-foreground">STREAK SETTINGS</h2>
+      <div className="space-y-4">
+        <Card>
+          <CardContent className="grid gap-4 p-4">
+            <div>
+              <p className="mb-2 text-sm font-medium">Daily points goal</p>
+              <div className="flex flex-wrap gap-2">
+                {([["Light", 10], ["Steady", 20], ["Serious", 40]] as const).map(([label, value]) => (
                   <button
-                    key={day}
+                    key={value}
                     type="button"
-                    className={`weekday-circle ${on ? "weekday-circle--on" : ""}`}
-                    aria-pressed={on}
-                    aria-label={`Rest weekday ${day}`}
-                    onClick={() => {
-                      if (on) {
-                        persist({ ...settings, restWeekdays: settings.restWeekdays.filter((d) => d !== day) });
-                      } else if (settings.restWeekdays.length >= 2) {
-                        setRestWarning(true); // 3rd tap ignored + warning
-                      } else {
-                        persist({ ...settings, restWeekdays: [...settings.restWeekdays, day] });
-                      }
-                    }}
+                    aria-pressed={settings.goal === value}
+                    onClick={() => persist({ ...settings, goal: value as StreakGoal })}
+                    className={cn(
+                      "rounded-full border px-4 py-1.5 text-sm font-medium transition-colors",
+                      settings.goal === value ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+                    )}
                   >
-                    {label}
+                    {label} ({value})
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
-            {restWarning && (
-              <Callout kind="warning">Two rest weekdays max — untap one first.</Callout>
-            )}
-          </div>
 
-          <SwitchRow
-            title="Auto-use freezes"
-            helper="A missed day is frozen automatically while stock lasts."
-            checked={settings.autoFreeze}
-            onChange={(v) => persist({ ...settings, autoFreeze: v })}
-          />
-
-          <div>
-            <span className="neo-field__label">Day starts at</span>
-            <div style={{ display: "flex", gap: "var(--sp-s)", marginTop: "var(--sp-xs)", flexWrap: "wrap" }}>
-              {[0, 1, 2, 3, 4, 5].map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  className={`neo-chip ${settings.dayStartHour === h ? "neo-chip--selected" : ""}`}
-                  aria-pressed={settings.dayStartHour === h}
-                  onClick={() => persist({ ...settings, dayStartHour: h })}
-                >
-                  {String(h).padStart(2, "0")}:00
-                </button>
-              ))}
+            <div>
+              <p className="mb-2 text-sm font-medium">Rest weekdays <span className="text-muted-foreground">(max 2)</span></p>
+              <div className="flex gap-1.5">
+                {[1, 2, 3, 4, 5, 6, 7].map((day, i) => {
+                  const on = settings.restWeekdays.includes(day);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      aria-pressed={on}
+                      aria-label={`Rest weekday ${day}`}
+                      onClick={() => {
+                        if (on) persist({ ...settings, restWeekdays: settings.restWeekdays.filter((d) => d !== day) });
+                        else if (settings.restWeekdays.length >= 2) setRestWarning(true);
+                        else persist({ ...settings, restWeekdays: [...settings.restWeekdays, day] });
+                      }}
+                      className={cn(
+                        "size-9 rounded-lg border text-xs font-bold transition-colors",
+                        on ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground",
+                      )}
+                    >
+                      {WD[i]}
+                    </button>
+                  );
+                })}
+              </div>
+              {restWarning && <Callout tone="warning">Two rest weekdays max — untap one first.</Callout>}
             </div>
-          </div>
 
-          <SwitchRow
-            title="Evening reminder"
-            helper="A nudge before the day closes (best-effort on the web)."
-            checked={settings.reminderOn}
-            onChange={(v) => persist({ ...settings, reminderOn: v })}
-          />
-        </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium">Auto-use freezes</p>
+                <p className="text-xs text-muted-foreground">A missed day is frozen automatically while stock lasts.</p>
+              </div>
+              <Switch checked={settings.autoFreeze} onCheckedChange={(v) => persist({ ...settings, autoFreeze: v })} aria-label="Auto-use freezes" />
+            </div>
+
+            <div>
+              <p className="mb-2 text-sm font-medium">Day starts at</p>
+              <div className="flex flex-wrap gap-2">
+                {[0, 1, 2, 3, 4, 5].map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    aria-pressed={settings.dayStartHour === h}
+                    onClick={() => persist({ ...settings, dayStartHour: h })}
+                    className={cn(
+                      "rounded-full border px-3 py-1 font-mono text-xs transition-colors",
+                      settings.dayStartHour === h ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground",
+                    )}
+                  >
+                    {String(h).padStart(2, "0")}:00
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium">Evening reminder</p>
+                <p className="text-xs text-muted-foreground">A nudge before the day closes (best-effort on the web).</p>
+              </div>
+              <Switch checked={settings.reminderOn} onCheckedChange={(v) => persist({ ...settings, reminderOn: v })} aria-label="Evening reminder" />
+            </div>
+          </CardContent>
+        </Card>
 
         {points.points < points.goal && (
-          <Callout kind="info">
+          <Callout tone="primary">
             {points.goal - points.points} points to go — a block and a habit gets you most of the way.
           </Callout>
         )}
       </div>
 
       <Sheet open={rulesOpen} title="How the streak is counted" onClose={() => setRulesOpen(false)}>
-        <div className="neo-card" style={{ padding: 0 }}>
+        <div className="overflow-hidden rounded-xl border border-border">
           {RULES.map(([rule, pts]) => (
-            <div key={rule} className="neo-list-row" style={{ cursor: "default" }}>
-              <div className="neo-list-row__body">
-                <span className="neo-list-row__title" style={{ fontSize: "var(--type-body-small-size)" }}>{rule}</span>
-              </div>
-              <span className="neo-mono-body">{pts}</span>
+            <div key={rule} className="flex items-center justify-between border-b border-border px-3 py-2.5 last:border-0">
+              <span className="text-sm">{rule}</span>
+              <span className="font-mono text-xs text-muted-foreground">{pts}</span>
             </div>
           ))}
         </div>
-        <Callout kind="neutral">
-          A day is KEPT at points ≥ goal. Rest weekdays don't break the streak. Missed days are frozen
-          automatically while freeze stock lasts (best {summary?.best ?? 0} so far).
+        <Callout tone="primary">
+          A day is KEPT at points ≥ goal. Rest weekdays don't break the streak. Missed days are frozen automatically while stock lasts.
         </Callout>
-        <Button label="Got it" fullWidth onClick={() => setRulesOpen(false)} />
+        <Button className="w-full" onClick={() => setRulesOpen(false)}>Got it</Button>
       </Sheet>
-    </div>
+    </Page>
   );
 }

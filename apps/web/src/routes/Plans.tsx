@@ -1,34 +1,18 @@
-/**
- * S04 — Plans list (Active | Archived) + S05 editor sheet.
- * Locked plans are read-only everywhere.
- */
+/** S04 — Plans list (Active | Archived) + S05 editor sheet. */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, Card, Fab, Segmented, TextField, TopBar, EmptyState, Callout, SwitchRow } from "@ne0/neo-ui";
+import { Flag, Lock, Plus } from "lucide-react";
 import { db, uuid, type Plan } from "../db/db.js";
-import { Sheet } from "../components/bits.js";
-
-function statusTag(p: Plan): string {
-  return p.status;
-}
-
-function PlanCard({ plan, onOpen }: { plan: Plan; onOpen: () => void }): JSX.Element {
-  return (
-    <Card onClick={onOpen}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: "var(--sp-m)", alignItems: "baseline" }}>
-        <span className="neo-card-title">{plan.name}</span>
-        <span className="neo-mono-label">{statusTag(plan)}{plan.locked ? " · 🔒" : ""}</span>
-      </div>
-      {plan.mission && (
-        <p className="neo-list-row__subtitle" style={{ margin: "var(--sp-xs) 0" }}>{plan.mission}</p>
-      )}
-      <p className="neo-mono-body" style={{ margin: 0 }}>
-        {plan.startDate ?? "—"} → {plan.endDate ?? "—"}
-      </p>
-    </Card>
-  );
-}
+import { Page, PageHeader } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Field, Input, Textarea } from "../ui/input.js";
+import { Segmented } from "../ui/tabs.js";
+import { Sheet } from "../ui/sheet.js";
+import { Switch } from "../ui/switch.js";
+import { Callout, EmptyState } from "../ui/misc.js";
 
 export default function Plans(): JSX.Element {
   const navigate = useNavigate();
@@ -47,11 +31,8 @@ export default function Plans(): JSX.Element {
 
   async function save() {
     if (!editing || !editing.name.trim()) return;
-    if (editing.id) {
-      await db.plans.update(editing.id, { ...editing });
-    } else {
-      await db.plans.add({ ...editing, id: uuid() });
-    }
+    if (editing.id) await db.plans.update(editing.id, { ...editing });
+    else await db.plans.add({ ...editing, id: uuid() });
     setEditing(null);
     refresh();
   }
@@ -63,50 +44,88 @@ export default function Plans(): JSX.Element {
   }
 
   return (
-    <div className="neo-screen">
-      <TopBar variant="sub" title="Plans" onBack={() => navigate("/")} />
-      <div className="neo-content">
-        <Segmented options={["Active", "Archived"]} value={tab} onChange={(v) => setTab(v as "Active" | "Archived")} />
-        {plans.length === 0 ? (
-          <EmptyState
-            icon="flag"
-            title={tab === "Active" ? "No active plans" : "Nothing archived"}
-            body={tab === "Active" ? "Create a plan to structure your weeks." : undefined}
-          />
-        ) : (
-          plans.map((p) => <PlanCard key={p.id} plan={p} onOpen={() => navigate(`/plans/${p.id}`)} />)
-        )}
-      </div>
-      <Fab icon="plus" label="New plan" onClick={() => setEditing({ id: "", name: "", mission: "", status: "active", locked: false })} />
+    <Page>
+      <PageHeader
+        title="Plans"
+        description="Structure your weeks around what matters."
+        actions={
+          <Button onClick={() => setEditing({ id: "", name: "", mission: "", status: "active", locked: false })}>
+            <Plus /> New plan
+          </Button>
+        }
+      />
 
-      <Sheet open={editing !== null} title={editing?.id ? "Edit plan" : "New plan"} onClose={() => setEditing(null)}>
+      <Segmented options={["Active", "Archived"]} value={tab} onChange={(v) => setTab(v as "Active" | "Archived")} className="mb-4" />
+
+      {plans.length === 0 ? (
+        <EmptyState
+          icon={Flag}
+          title={tab === "Active" ? "No active plans" : "Nothing archived"}
+          description={tab === "Active" ? "Create a plan to give your weeks a shape." : undefined}
+        />
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {plans.map((p) => (
+            <Card key={p.id} className="cursor-pointer transition-colors hover:border-primary/40" onClick={() => navigate(`/plans/${p.id}`)}>
+              <CardContent className="p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <h3 className="font-semibold">{p.name}</h3>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {p.locked && <Lock className="size-3.5 text-muted-foreground" />}
+                    <Badge variant="outline">{p.status}</Badge>
+                  </div>
+                </div>
+                {p.mission && <p className="mt-1.5 line-clamp-2 text-sm text-muted-foreground">{p.mission}</p>}
+                <p className="mt-3 font-mono text-xs text-muted-foreground">
+                  {p.startDate ?? "—"} → {p.endDate ?? "—"}
+                </p>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <Sheet
+        open={editing !== null}
+        title={editing?.id ? "Edit plan" : "New plan"}
+        onClose={() => setEditing(null)}
+      >
         {editing && (
           <>
-            <TextField label="Name" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
-            <TextField label="Mission" multiline value={editing.mission} onChange={(e) => setEditing({ ...editing, mission: e.target.value })} />
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
-              <TextField label="Start" type="date" value={editing.startDate ?? ""} onChange={(e) => setEditing({ ...editing, startDate: e.target.value || undefined })} />
-              <TextField label="End" type="date" value={editing.endDate ?? ""} onChange={(e) => setEditing({ ...editing, endDate: e.target.value || undefined })} />
+            <Field label="Name">
+              <Input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+            </Field>
+            <Field label="Mission">
+              <Textarea value={editing.mission} onChange={(e) => setEditing({ ...editing, mission: e.target.value })} />
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Start">
+                <Input type="date" value={editing.startDate ?? ""} onChange={(e) => setEditing({ ...editing, startDate: e.target.value || undefined })} />
+              </Field>
+              <Field label="End">
+                <Input type="date" value={editing.endDate ?? ""} onChange={(e) => setEditing({ ...editing, endDate: e.target.value || undefined })} />
+              </Field>
             </div>
-            <div>
-              <span className="neo-field__label">Status</span>
+            <Field label="Status">
               <Segmented
                 options={["upcoming", "active", "completed", "archived"]}
                 value={editing.status}
                 onChange={(v) => setEditing({ ...editing, status: v as Plan["status"] })}
+                className="w-full"
               />
+            </Field>
+            <div className="flex items-center justify-between rounded-lg border border-border px-3 py-3">
+              <div>
+                <p className="text-sm font-medium">Locked</p>
+                <p className="text-xs text-muted-foreground">Locked plans are read-only everywhere.</p>
+              </div>
+              <Switch checked={editing.locked} onCheckedChange={(v) => setEditing({ ...editing, locked: v })} aria-label="Lock plan" />
             </div>
-            <SwitchRow
-              title="Locked"
-              helper="Locked plans are read-only everywhere."
-              checked={editing.locked}
-              onChange={(v) => setEditing({ ...editing, locked: v })}
-            />
-            <Button label="Save" onClick={save} disabled={!editing.name.trim()} fullWidth />
+            <Button className="w-full" onClick={save} disabled={!editing.name.trim()}>Save plan</Button>
             {editing.id && (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
-                <Button variant="secondary" label="Duplicate" onClick={() => duplicate(editing)} />
-                <Button variant="danger" label="Delete" onClick={() => setConfirmDelete(editing)} />
+              <div className="grid grid-cols-2 gap-3">
+                <Button variant="secondary" onClick={() => duplicate(editing)}>Duplicate</Button>
+                <Button variant="destructive" onClick={() => setConfirmDelete(editing)}>Delete</Button>
               </div>
             )}
           </>
@@ -116,13 +135,12 @@ export default function Plans(): JSX.Element {
       <Sheet open={confirmDelete !== null} title="Delete plan?" onClose={() => setConfirmDelete(null)}>
         {confirmDelete && (
           <>
-            <Callout kind="danger">
-              “{confirmDelete.name}” and its blocks, milestones, labs, topics and tasks will be removed. This cannot be undone.
+            <Callout tone="destructive">
+              “{confirmDelete.name}” and its blocks, milestones, checklists, topics and tasks will be removed. This cannot be undone.
             </Callout>
             <Button
-              variant="danger"
-              label="Delete plan"
-              fullWidth
+              variant="destructive"
+              className="w-full"
               onClick={async () => {
                 const id = confirmDelete.id;
                 await db.transaction("rw", [db.plans, db.planBlocks, db.planLabs, db.planMilestones, db.planTopics, db.planPhases, db.planRuns, db.tasks], async () => {
@@ -141,11 +159,13 @@ export default function Plans(): JSX.Element {
                 setEditing(null);
                 refresh();
               }}
-            />
-            <Button variant="secondary" label="Cancel" fullWidth onClick={() => setConfirmDelete(null)} />
+            >
+              Delete plan
+            </Button>
+            <Button variant="secondary" className="w-full" onClick={() => setConfirmDelete(null)}>Cancel</Button>
           </>
         )}
       </Sheet>
-    </div>
+    </Page>
   );
 }

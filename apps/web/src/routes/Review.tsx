@@ -1,17 +1,16 @@
-/**
- * S14 — Weekly review. Mono sub-line «Week 2026-W45 · Mon 2 Nov – Sun 8 Nov»,
- * "The week in numbers" (computed, "no AI, no estimates"), review questions
- * from the source plan (checkbox + single-line note each, autosaved), sticky
- * CTA «Mark this week's review complete» → «Review complete ✓» + mono time;
- * Reopen pill in the top bar. Completing credits +15 points on its week (§7.1).
- */
+/** S14 — Weekly review: week-in-numbers, questions, complete/reopen (+15 pts). */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
 import { addDays, humanWeekRange, isoWeekKey, isoWeekMonday, toDateKey } from "@ne0/domain";
-import { Button, Callout, TopBar } from "@ne0/neo-ui";
+import { CheckCircle2, RotateCcw } from "lucide-react";
 import { db } from "../db/db.js";
 import { recomputeDayPoints } from "../data/points.js";
+import { Page, PageHeader } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Input } from "../ui/input.js";
+import { Callout } from "../ui/misc.js";
 
 interface Answer {
   checked: boolean;
@@ -19,7 +18,6 @@ interface Answer {
 }
 
 export default function Review(): JSX.Element {
-  const navigate = useNavigate();
   const today = toDateKey(new Date());
   const weekKey = isoWeekKey(today);
   const [review, setReview] = useState<{ answersJson: string; completedAt?: number } | undefined>();
@@ -28,7 +26,6 @@ export default function Review(): JSX.Element {
 
   const refresh = useCallback(async () => {
     setReview(await db.reviews.get(weekKey));
-    // Questions come from the active plans' vision checklists (planLabs).
     const labs = await db.planLabs.toArray();
     const activePlans = await db.plans.toArray();
     const activeIds = new Set(activePlans.filter((p) => p.status === "active").map((p) => p.id));
@@ -49,9 +46,7 @@ export default function Review(): JSX.Element {
     let loggedCount = 0;
     for (const h of dueHabits) {
       for (const day of days) {
-        const s = h.scheduleJson;
-        void s;
-        dueCount += 1; // simplified due-count; show-up uses logs vs days
+        dueCount += 1;
         if (logs.some((l) => l.habitId === h.id && l.date === day)) loggedCount += 1;
       }
     }
@@ -59,7 +54,11 @@ export default function Review(): JSX.Element {
       blocks: blocks.length > 0 ? `${blocks.filter((b) => b.done).length}/${blocks.length}` : "—",
       habits: dueCount > 0 ? `${Math.round((loggedCount / dueCount) * 100)}%` : "—",
       tasks: tasks.filter((t) => t.done && t.date && days.includes(t.date)).length,
-      focus: Math.round(sessions.filter((s) => s.state === "completed" && days.some((d) => (s.actualMinutes ?? 0) > 0 && new Date(s.startAt).toISOString().slice(0, 10) === d)).reduce((n, s) => n + (s.actualMinutes ?? 0), 0)),
+      focus: Math.round(
+        sessions
+          .filter((s) => s.state === "completed" && days.some((d) => (s.actualMinutes ?? 0) > 0 && new Date(s.startAt).toISOString().slice(0, 10) === d))
+          .reduce((n, s) => n + (s.actualMinutes ?? 0), 0),
+      ),
       journal: journal.filter((j) => j !== undefined).length,
     });
   }, [weekKey, today]);
@@ -77,97 +76,100 @@ export default function Review(): JSX.Element {
   }
 
   return (
-    <div className="neo-screen">
-      <TopBar
-        variant="sub"
+    <Page>
+      <PageHeader
         title="Weekly review"
-        onBack={() => navigate("/")}
+        description={`${weekKey} · ${humanWeekRange(weekKey)}`}
         actions={
           review?.completedAt ? (
-            <button
-              type="button"
-              className="neo-chip"
+            <Button
+              variant="outline"
+              size="sm"
               onClick={async () => {
                 await db.reviews.put({ weekKey, answersJson: review.answersJson });
                 refresh();
               }}
             >
-              Reopen
-            </button>
+              <RotateCcw className="size-3.5" /> Reopen
+            </Button>
           ) : undefined
         }
       />
-      <div className="neo-content">
-        <p className="neo-mono-body" style={{ margin: 0, textAlign: "center" }}>
-          {weekKey} · {humanWeekRange(weekKey)}
-        </p>
 
-        <div className="neo-card">
-          <span className="neo-mono-label">THE WEEK IN NUMBERS</span>
-          <p className="neo-mono-body" style={{ margin: "var(--sp-xs) 0 var(--sp-m)" }}>computed — no AI, no estimates</p>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
-            <Stat label="BLOCKS" value={numbers.blocks} />
-            <Stat label="HABIT SHOW-UP" value={numbers.habits} />
-            <Stat label="TASKS DONE" value={String(numbers.tasks)} />
-            <Stat label="FOCUS" value={`${numbers.focus} min`} />
-          </div>
-          <span className="neo-mono-body" style={{ display: "block", marginTop: "var(--sp-m)" }}>Journal entries: {numbers.journal}/7</span>
-        </div>
+      <div className="space-y-4">
+        <Card>
+          <CardContent className="p-5">
+            <p className="mb-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">The week in numbers</p>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <Stat label="Blocks" value={numbers.blocks} />
+              <Stat label="Habit show-up" value={numbers.habits} />
+              <Stat label="Tasks done" value={String(numbers.tasks)} />
+              <Stat label="Focus" value={`${numbers.focus}m`} />
+            </div>
+            <p className="mt-3 font-mono text-xs text-muted-foreground">Journal entries: {numbers.journal}/7</p>
+          </CardContent>
+        </Card>
 
-        <h2 className="neo-mono-label" style={{ margin: "var(--sp-l) 0 var(--sp-s)" }}>REVIEW QUESTIONS</h2>
-        {questions.length === 0 ? (
-          <Callout kind="neutral">No review questions yet — they come from your active plan's vision checklist.</Callout>
-        ) : (
-          questions.map((q) => {
-            const a = answers[q.id] ?? { checked: false, note: "" };
-            return (
-              <div key={q.id} className="neo-card" style={{ display: "grid", gap: "var(--sp-s)" }}>
-                <button
-                  type="button"
-                  className="neo-switch-row"
-                  style={{ minHeight: 32 }}
-                  aria-pressed={a.checked}
-                  onClick={() => saveAnswer(q.id, { ...a, checked: !a.checked })}
-                >
-                  <span style={{ fontWeight: 600 }}>{q.title}</span>
-                  <span className={`neo-switch ${a.checked ? "neo-switch--on" : ""}`} aria-hidden="true"><span className="neo-switch__thumb" /></span>
-                </button>
-                <input
-                  className="neo-field__input"
-                  style={{ minHeight: 44 }}
-                  placeholder="One-line note…"
-                  aria-label={`Note for ${q.title}`}
-                  value={a.note}
-                  onChange={(e) => saveAnswer(q.id, { ...a, note: e.target.value })}
-                />
-              </div>
-            );
-          })
-        )}
+        <section>
+          <h2 className="mb-2 text-sm font-semibold text-muted-foreground">REVIEW QUESTIONS</h2>
+          {questions.length === 0 ? (
+            <Callout tone="info">No review questions yet — they come from your active plan's vision checklist.</Callout>
+          ) : (
+            <div className="space-y-3">
+              {questions.map((q) => {
+                const a = answers[q.id] ?? { checked: false, note: "" };
+                return (
+                  <Card key={q.id}>
+                    <CardContent className="p-4">
+                      <label className="flex cursor-pointer items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={a.checked}
+                          onChange={() => saveAnswer(q.id, { ...a, checked: !a.checked })}
+                          className="size-4 rounded border-input accent-[var(--primary)]"
+                          aria-label={q.title}
+                        />
+                        <span className="text-sm font-medium">{q.title}</span>
+                      </label>
+                      <Input
+                        className="mt-2.5"
+                        placeholder="One-line note…"
+                        aria-label={`Note for ${q.title}`}
+                        value={a.note}
+                        onChange={(e) => saveAnswer(q.id, { ...a, note: e.target.value })}
+                      />
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
-        <div style={{ position: "sticky", bottom: "calc(var(--bottom-nav) + var(--sp-m))" }}>
+        <div className="sticky bottom-20 lg:bottom-6">
           {review?.completedAt ? (
-            <Button label="Review complete ✓" disabled fullWidth />
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/10 px-4 py-3">
+              <CheckCircle2 className="size-5 text-primary" />
+              <span className="font-semibold text-primary">Review complete ✓</span>
+              <Badge variant="outline" className="font-mono">{new Date(review.completedAt).toLocaleString()}</Badge>
+            </div>
           ) : (
             <Button
-              label="Mark this week's review complete"
-              fullWidth
+              size="lg"
+              className="w-full"
               onClick={async () => {
                 const completedAt = Date.now();
                 await db.reviews.put({ weekKey, answersJson: review?.answersJson ?? "{}", completedAt });
                 await recomputeDayPoints(today);
                 refresh();
               }}
-            />
-          )}
-          {review?.completedAt && (
-            <p className="neo-mono-body" style={{ textAlign: "center", margin: "var(--sp-s) 0 0" }}>
-              completed {new Date(review.completedAt).toLocaleString()}
-            </p>
+            >
+              Mark this week's review complete
+            </Button>
           )}
         </div>
       </div>
-    </div>
+    </Page>
   );
 }
 
@@ -182,9 +184,9 @@ function parseAnswers(json?: string): Record<string, Answer> {
 
 function Stat({ label, value }: { label: string; value: string }): JSX.Element {
   return (
-    <div style={{ background: "var(--surface-alt)", borderRadius: "var(--radius-md)", padding: "var(--sp-m)" }}>
-      <span className="neo-mono-label">{label}</span>
-      <div className="neo-mono-body" style={{ fontSize: "var(--type-mono-value-size)" }}>{value}</div>
+    <div className="rounded-lg bg-muted/60 p-3 text-center">
+      <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="mt-0.5 font-mono text-lg font-bold tabular-nums">{value}</p>
     </div>
   );
 }

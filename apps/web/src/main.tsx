@@ -4,7 +4,9 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App.js";
 import { initTheme } from "./state/theme.js";
 import { armReminders, rearmOnVisibility } from "./data/notifications.js";
-import "./styles.css";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
+import "./styles/globals.css";
 
 initTheme();
 void armReminders().catch(() => {});

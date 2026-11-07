@@ -1,22 +1,19 @@
-/**
- * S06b — Habit detail: ring stats (today %), 26-week heatmap, recent log
- * history, pause/archive/delete. Reuses the Habits editor sheet.
- */
+/** S06b — Habit detail: ring stats, 26-week heatmap, history. */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Button, EmptyState, Icon, TopBar } from "@ne0/neo-ui";
-import { addDays, describeSchedule, isDueOn, parseDate, toDateKey } from "@ne0/domain";
+import { addDays, describeSchedule, isDueOn, toDateKey } from "@ne0/domain";
+import { Pencil, RefreshCcw } from "lucide-react";
 import { db, type Habit } from "../db/db.js";
 import { parseSchedule } from "../data/queries.js";
-import { draftFrom, scheduleJsonOf, type Draft } from "./Habits.js";
-import { Sheet } from "../components/bits.js";
+import { draftFrom, HabitEditor, type Draft } from "./Habits.js";
+import { Page, PageHeader, Progress, Ring } from "../ui/misc.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Sheet } from "../ui/sheet.js";
+import { cn } from "../lib/utils.js";
 
-interface HeatCell {
-  date: string;
-  due: boolean;
-  logged: boolean;
-}
+interface HeatCell { date: string; due: boolean; logged: boolean }
 
 export default function HabitDetail(): JSX.Element {
   const { habitId } = useParams();
@@ -39,17 +36,15 @@ export default function HabitDetail(): JSX.Element {
 
   if (!habit) {
     return (
-      <div className="neo-screen">
-        <TopBar variant="sub" title="Habit" onBack={() => navigate("/habits")} />
-        <EmptyState icon="refresh" title="Habit not found" />
-      </div>
+      <Page>
+        <p className="py-10 text-center text-sm text-muted-foreground">Habit not found.</p>
+      </Page>
     );
   }
 
   const today = toDateKey(new Date());
   const schedule = parseSchedule(habit.scheduleJson);
 
-  // 26-week heatmap: oldest → newest, one cell per day.
   const cells: HeatCell[] = [];
   for (let i = 26 * 7 - 1; i >= 0; i--) {
     const date = addDays(today, -i);
@@ -59,147 +54,100 @@ export default function HabitDetail(): JSX.Element {
   const dueCells = cells.filter((c) => c.due);
   const loggedDue = dueCells.filter((c) => c.logged).length;
   const pct = dueCells.length > 0 ? loggedDue / dueCells.length : 0;
-
   const recent = [...dates].sort().reverse().slice(0, 10);
 
   return (
-    <div className="neo-screen">
-      <TopBar
-        variant="sub"
+    <Page>
+      <button type="button" onClick={() => navigate("/habits")} className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground">
+        ← Habits
+      </button>
+      <PageHeader
         title={habit.name}
-        onBack={() => navigate("/habits")}
+        description={habit.description || describeSchedule(schedule)}
         actions={
-          <button type="button" className="neo-topbar__icon-btn" aria-label="Edit habit" onClick={() => setDraft(draftFrom(habit))}>
-            <Icon name="edit" size={20} />
-          </button>
+          <Button variant="outline" size="icon" aria-label="Edit habit" onClick={() => setDraft(draftFrom(habit))}>
+            <Pencil />
+          </Button>
         }
       />
-      <div className="neo-content">
-        <div className="neo-card" style={{ display: "flex", gap: "var(--sp-l)", alignItems: "center" }}>
-          <div style={{ position: "relative", width: 64, height: 64 }}>
-            <svg width={64} height={64} aria-hidden="true">
-              <circle className="neo-ring__track" cx={32} cy={32} r={26} fill="none" strokeWidth={8} />
-              <circle
-                className="neo-ring__bar" cx={32} cy={32} r={26} fill="none" strokeWidth={8} strokeLinecap="round"
-                strokeDasharray={2 * Math.PI * 26}
-                strokeDashoffset={2 * Math.PI * 26 * (1 - pct)}
-              />
-            </svg>
-          </div>
-          <div>
-            <span className="neo-title" style={{ fontSize: 24 }}>{Math.round(pct * 100)}%</span>
-            <p className="neo-mono-body" style={{ margin: 0 }}>{loggedDue} of {dueCells.length} due days in 26 weeks</p>
-            <p className="neo-mono-body" style={{ margin: 0 }}>
-              {habit.description || describeSchedule(schedule)}
-            </p>
-          </div>
-        </div>
 
-        <h2 className="neo-mono-label" style={{ margin: "var(--sp-m) 0 var(--sp-s)" }}>26 WEEKS</h2>
-        <div className="neo-card">
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(26, 1fr)", gap: 3 }}>
-            {cells.map((c) => (
-              <div
-                key={c.date}
-                title={`${c.date}${c.due ? (c.logged ? " · done" : " · missed") : " · not scheduled"}`}
-                style={{
-                  aspectRatio: "1",
-                  borderRadius: 3,
-                  background: c.logged ? "var(--accent)" : c.due ? "var(--surface-alt)" : "transparent",
-                  border: c.due ? "1px solid var(--outline)" : "none",
-                }}
-              />
+      <div className="grid gap-4 sm:grid-cols-[auto_1fr]">
+        <Card className="flex items-center justify-center p-6">
+          <Ring size={110} stroke={10} progress={pct}>
+            <div className="text-center">
+              <p className="text-xl font-bold tabular-nums">{Math.round(pct * 100)}%</p>
+              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">26 weeks</p>
+            </div>
+          </Ring>
+        </Card>
+        <Card>
+          <CardContent className="p-5">
+            <p className="text-sm font-semibold">{loggedDue} of {dueCells.length} due days</p>
+            <Progress value={pct} className="mt-2" />
+            <div className="mt-4 grid grid-cols-[repeat(26,1fr)] gap-[3px]">
+              {cells.map((c) => (
+                <div
+                  key={c.date}
+                  title={`${c.date}${c.due ? (c.logged ? " · done" : " · missed") : " · not scheduled"}`}
+                  className={cn(
+                    "aspect-square rounded-[3px]",
+                    c.logged ? "bg-primary" : c.due ? "bg-muted" : "bg-transparent",
+                    !c.logged && c.due && "border border-border",
+                  )}
+                />
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <h3 className="mb-2 mt-6 text-sm font-semibold text-muted-foreground">RECENT LOGS</h3>
+      <Card>
+        <CardContent className="p-2">
+          {recent.length === 0 && <p className="p-4 text-sm text-muted-foreground">No logs yet — today is a good day to start.</p>}
+          <div className="divide-y divide-border">
+            {recent.map((d) => (
+              <div key={d} className="flex items-center justify-between px-2 py-2.5">
+                <span className="text-sm font-medium">{d}</span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { weekday: "short" })}
+                </span>
+              </div>
             ))}
           </div>
-        </div>
+        </CardContent>
+      </Card>
 
-        <h2 className="neo-mono-label" style={{ margin: "var(--sp-l) 0 var(--sp-s)" }}>RECENT LOGS</h2>
-        <div className="neo-card">
-          {recent.length === 0 && <p className="neo-list-row__subtitle" style={{ margin: 0 }}>No logs yet — today is a good day to start.</p>}
-          {recent.map((d) => (
-            <div key={d} className="neo-list-row" style={{ cursor: "default" }}>
-              <span className="neo-list-row__title">{d}</span>
-              <span className="neo-mono-body">{new Date(parseDate(d).getTime()).toLocaleDateString(undefined, { weekday: "short" })}</span>
-            </div>
-          ))}
-        </div>
-
-        <div style={{ display: "grid", gap: "var(--sp-m)" }}>
-          <Button
-            variant="secondary"
-            label={habit.paused ? "Resume habit" : "Pause habit"}
-            fullWidth
-            onClick={async () => {
-              await db.habits.update(habit.id, { paused: !habit.paused });
-              refresh();
-            }}
-          />
-          <Button
-            variant="danger"
-            label="Delete habit"
-            fullWidth
-            onClick={async () => {
-              await db.transaction("rw", [db.habits, db.habitLogs], async () => {
-                const logs = await db.habitLogs.toArray();
-                await Promise.all(
-                  logs.filter((l) => l.habitId === habit.id).map((l) => db.habitLogs.delete(l.id)),
-                );
-                await db.habits.delete(habit.id);
-              });
-              navigate("/habits");
-            }}
-          />
-        </div>
+      <div className="mt-4 grid gap-3">
+        <Button
+          variant="secondary"
+          className="w-full"
+          onClick={async () => {
+            await db.habits.update(habit.id, { paused: !habit.paused });
+            refresh();
+          }}
+        >
+          <RefreshCcw className="size-4" /> {habit.paused ? "Resume habit" : "Pause habit"}
+        </Button>
+        <Button
+          variant="destructive"
+          className="w-full"
+          onClick={async () => {
+            await db.transaction("rw", [db.habits, db.habitLogs], async () => {
+              const logs = await db.habitLogs.toArray();
+              await Promise.all(logs.filter((l) => l.habitId === habit.id).map((l) => db.habitLogs.delete(l.id)));
+              await db.habits.delete(habit.id);
+            });
+            navigate("/habits");
+          }}
+        >
+          Delete habit
+        </Button>
       </div>
 
       <Sheet open={draft !== null} title="Edit habit" onClose={() => setDraft(null)}>
-        {draft && <HabitDraftForm draft={draft} setDraft={setDraft} onSaved={() => { setDraft(null); refresh(); }} />}
+        {draft && <HabitEditor draft={draft} setDraft={setDraft} onSaved={() => { setDraft(null); refresh(); }} />}
       </Sheet>
-    </div>
-  );
-}
-
-/** Full editor form for an existing habit (same fields as S07). */
-function HabitDraftForm({
-  draft,
-  setDraft,
-  onSaved,
-}: {
-  draft: Draft;
-  setDraft: (d: Draft | null) => void;
-  onSaved: () => void;
-}): JSX.Element {
-  return (
-    <div style={{ display: "grid", gap: "var(--sp-m)" }}>
-      <input
-        className="neo-field__input"
-        value={draft.name}
-        aria-label="Habit name"
-        onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-      />
-      <input
-        className="neo-field__input"
-        value={draft.description}
-        aria-label="Short value"
-        placeholder="Short value"
-        onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-      />
-      <Button
-        label="Save"
-        disabled={!draft.name.trim()}
-        fullWidth
-        onClick={async () => {
-          if (!draft.id) return;
-          await db.habits.update(draft.id, {
-            name: draft.name.trim(),
-            description: draft.description,
-            scheduleJson: scheduleJsonOf(draft),
-            allowMinimal: draft.allowMinimal,
-            colorKey: draft.colorKey,
-          });
-          onSaved();
-        }}
-      />
-    </div>
+    </Page>
   );
 }

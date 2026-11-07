@@ -1,17 +1,16 @@
 /** S01 — Onboarding (first run only). Copy verbatim per Appendix A. */
 
-import { useState } from "react";
+import { useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, Callout, Chip } from "@ne0/neo-ui";
+import { Lock, ShieldCheck, WifiOff } from "lucide-react";
+import { Button } from "../ui/button.js";
 import { db } from "../db/db.js";
 
-export default function Onboarding({ onDone }: { onDone: () => void }) {
+export default function Onboarding({ onDone }: { onDone: () => void }): JSX.Element {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
-  const [choice, setChoice] = useState<"empty" | "import">("empty");
 
   async function start() {
-    if (choice === "import") return; // import pack arrives in Phase 4 (guide §15)
     setBusy(true);
     await db.meta.put({ key: "onboardingDone", value: new Date().toISOString() });
     onDone();
@@ -19,53 +18,49 @@ export default function Onboarding({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <div className="neo-onboarding">
-      <span className="neo-onboarding__avatar" aria-hidden="true">N</span>
-      <h1 className="neo-title" style={{ margin: 0 }}>Ne0</h1>
-      <p style={{ margin: 0 }}>
-        Your personal operating system — plans, routines, habits, focus, notes and reviews.
-        Everything stays on this device. No account.
-      </p>
-      <p className="neo-mono-body" style={{ margin: 0 }}>offline · local data only</p>
+    <div className="grid min-h-dvh place-items-center bg-background px-6">
+      <div className="w-full max-w-md animate-[wm-fade-in_0.25s_ease-out]">
+        <div className="flex flex-col items-center text-center">
+          <span className="flex size-14 items-center justify-center rounded-2xl bg-primary font-mono text-2xl font-bold text-primary-foreground">
+            N
+          </span>
+          <h1 className="mt-5 text-3xl font-bold tracking-tight">Ne0</h1>
+          <p className="mt-3 text-pretty text-sm leading-relaxed text-muted-foreground">
+            Your personal operating system — plans, routines, habits, focus, notes and
+            reviews. Everything stays on this device. No account.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1">
+              <Lock className="size-3" /> No account
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1">
+              <WifiOff className="size-3" /> offline · local data only
+            </span>
+          </div>
+        </div>
 
-      <h2 className="neo-section" style={{ margin: 0 }}>How do you want to start?</h2>
-      <div className="neo-onboarding__choices">
-        <button
-          type="button"
-          className={`neo-choice-tile ${choice === "empty" ? "neo-choice-tile--selected" : ""}`}
-          onClick={() => setChoice("empty")}
-          aria-pressed={choice === "empty"}
-        >
-          <strong>Start with an empty workspace</strong>
-          <span className="neo-list-row__subtitle">A clean slate — add plans and habits yourself.</span>
-        </button>
-        <button
-          type="button"
-          className={`neo-choice-tile ${choice === "import" ? "neo-choice-tile--selected" : ""}`}
-          onClick={() => setChoice("import")}
-          aria-pressed={choice === "import"}
-        >
-          <strong>Import a plan pack (JSON)</strong>
-          <span className="neo-list-row__subtitle">File import arrives with Backup and export.</span>
-        </button>
+        <div className="mt-8 space-y-3">
+          <Button size="lg" className="w-full" onClick={start} disabled={busy}>
+            Start empty
+          </Button>
+          <p className="text-center text-xs text-muted-foreground">
+            Import a plan pack later from <span className="font-medium text-foreground">Import</span> —
+            nothing is lost by starting fresh.
+          </p>
+        </div>
+
+        <div className="mt-10 rounded-xl border border-border bg-card p-4 text-xs leading-relaxed text-muted-foreground">
+          <div className="flex items-center gap-2 font-medium text-foreground">
+            <ShieldCheck className="size-4 text-primary" />
+            What Ne0 stores
+          </div>
+          <p className="mt-1.5">
+            Plans, tasks, habits and notes — all in your browser's local storage. No network
+            requests for your data. The only opt-in exceptions: bounty platform fetches you
+            trigger, and encrypted sync if you enable it.
+          </p>
+        </div>
       </div>
-
-      {choice === "import" && (
-        <Callout kind="info">
-          The JSON importer ships with Backup and export (guide Phase 4). For now, start empty —
-          nothing is lost by choosing this later from the More hub.
-        </Callout>
-      )}
-
-      <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap", justifyContent: "center" }}>
-        <Chip label="No account" icon="lock" />
-        <Chip label="Local data only" icon="wifiOff" />
-      </div>
-
-      <Button label="Start empty" onClick={start} disabled={busy} fullWidth />
-      <p className="neo-mono-body" style={{ margin: 0 }}>
-        Everything stays on this device. No network requests for your data.
-      </p>
     </div>
   );
 }

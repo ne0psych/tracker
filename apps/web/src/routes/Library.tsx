@@ -1,13 +1,14 @@
-/**
- * S20 — Library (my files). FAB → File System Access showDirectoryPicker;
- * handle stored in IndexedDB; re-index on grant. Metadata-only: files are
- * indexed in place — nothing is copied or uploaded (P3). Reader caps 640dp.
- */
+/** S20 — Library: FSA folder indexing (metadata only), filter chips, reader. */
 
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { Button, Chip, EmptyState, Fab, Icon, TopBar } from "@ne0/neo-ui";
+import { FolderOpen, RefreshCcw, X } from "lucide-react";
 import { db, uuid, type LibraryItem, type LibraryRoot } from "../db/db.js";
+import { Page, PageHeader, EmptyState } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Input } from "../ui/input.js";
+import { cn } from "../lib/utils.js";
 
 interface DirHandleLike {
   name: string;
@@ -17,7 +18,6 @@ interface DirHandleLike {
 const FILTERS = ["ALL", "MD", "PDF", "TXT"] as const;
 
 export default function Library(): JSX.Element {
-  const navigate = useNavigate();
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [roots, setRoots] = useState<LibraryRoot[]>([]);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("ALL");
@@ -70,7 +70,6 @@ export default function Library(): JSX.Element {
   }
 
   async function read(item: LibraryItem) {
-    // FSA content reads need a live handle; we re-pick and match by name (S20 re-grant flow).
     if (!pickerRef.current) return;
     try {
       const dir = await pickerRef.current!({ mode: "read" });
@@ -99,96 +98,84 @@ export default function Library(): JSX.Element {
   });
 
   return (
-    <div className="neo-screen">
-      <TopBar variant="sub" title="Library" onBack={() => navigate("/more")} />
-      <div className="neo-content">
-        <p className="neo-mono-body" style={{ margin: 0 }}>
-          Files are only indexed — nothing is copied or uploaded. Re-pick a folder after reloading to grant access again.
-        </p>
+    <Page>
+      <PageHeader
+        title="Library"
+        description="Files are only indexed — nothing is copied or uploaded. Re-pick a folder after reloading to grant access again."
+        actions={
+          <Button onClick={pickAndIndex} disabled={indexing}>
+            <FolderOpen className="size-4" /> {indexing ? "Indexing…" : "Add folder"}
+          </Button>
+        }
+      />
 
-        <div style={{ display: "flex", gap: "var(--sp-s)", alignItems: "center" }}>
-          <input
-            className="neo-field__input"
-            style={{ flex: 1, minHeight: 48 }}
-            placeholder="Search files"
-            aria-label="Search files"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <button
-            type="button" className="neo-topbar__icon-btn" style={{ width: 48, height: 48 }}
-            aria-label={indexing ? "Indexing…" : "Re-index"}
-            disabled={indexing}
-            onClick={pickAndIndex}
-          >
-            {indexing ? (
-              <span className="neo-mono-label" role="status">…</span>
-            ) : (
-              <Icon name="refresh" size={20} />
-            )}
-          </button>
-        </div>
-
-        <div style={{ display: "flex", gap: "var(--sp-s)" }}>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Input type="search" placeholder="Search files…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search files" className="max-w-xs" />
+        <Button variant="ghost" size="icon" aria-label="Re-index" disabled={indexing} onClick={pickAndIndex}>
+          <RefreshCcw className={cn("size-4", indexing && "animate-spin")} />
+        </Button>
+        <div className="ml-auto flex gap-1.5">
           {FILTERS.map((f) => (
-            <Chip key={f} label={f} selected={filter === f} onClick={() => setFilter(f)} />
+            <button
+              key={f}
+              type="button"
+              aria-pressed={filter === f}
+              onClick={() => setFilter(f)}
+              className={cn(
+                "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                filter === f ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {f}
+            </button>
           ))}
         </div>
-
-        {roots.length > 0 && (
-          <p className="neo-mono-label" style={{ margin: 0 }}>
-            {roots.map((r) => r.displayName).join(" · ")} · {visible.length} files
-          </p>
-        )}
-
-        {visible.length === 0 ? (
-          <EmptyState
-            icon="download"
-            title="No files indexed"
-            body="Files are only indexed — nothing is copied or uploaded."
-          />
-        ) : (
-          <div className="neo-card" style={{ padding: 0 }}>
-            {visible.map((i) => (
-              <div key={i.id} className="neo-list-row" style={{ cursor: "default" }}>
-                <span className="neo-list-row__tile"><Icon name="download" size={18} /></span>
-                <div className="neo-list-row__body">
-                  <span className="neo-list-row__title">{i.name}</span>
-                  <span className="neo-mono-body">
-                    {i.relativePath} · {(i.sizeBytes / 1024).toFixed(0)} KB · {new Date(i.lastModified).toLocaleDateString()}
-                  </span>
-                </div>
-                {i.ext !== "pdf" && (
-                  <Button compact variant="tonal" label="Read" onClick={() => read(i)} />
-                )}
-                <Button compact variant="secondary" label="Open" onClick={() => read(i)} />
-                <button type="button" className="neo-topbar__icon-btn" style={{ width: 40, height: 40 }} aria-label={`Remove ${i.name} from index`}
-                  onClick={async () => { await db.libraryItems.delete(i.id); refresh(); }}>
-                  <Icon name="close" size={16} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
 
-      <Fab icon="plus" label="Add folder" onClick={pickAndIndex} />
+      {roots.length > 0 && (
+        <p className="mb-3 font-mono text-xs text-muted-foreground">
+          {roots.map((r) => r.displayName).join(" · ")} · {visible.length} files
+        </p>
+      )}
+
+      {visible.length === 0 ? (
+        <EmptyState icon={FolderOpen} title="No files indexed" description="Pick a folder — markdown, PDF and text files get indexed in place." />
+      ) : (
+        <Card>
+          <CardContent className="p-2">
+            <div className="divide-y divide-border">
+              {visible.map((i) => (
+                <div key={i.id} className="flex items-center gap-3 px-2 py-3">
+                  <Badge variant="outline" className="w-12 justify-center font-mono uppercase">{i.ext}</Badge>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{i.name}</p>
+                    <p className="font-mono text-xs text-muted-foreground">{(i.sizeBytes / 1024).toFixed(0)} KB · {new Date(i.lastModified).toLocaleDateString()}</p>
+                  </div>
+                  {i.ext !== "pdf" && <Button variant="secondary" size="sm" onClick={() => read(i)}>Read</Button>}
+                  <Button variant="outline" size="sm" onClick={() => read(i)}>Open</Button>
+                  <Button variant="ghost" size="icon" aria-label={`Remove ${i.name}`} onClick={async () => { await db.libraryItems.delete(i.id); refresh(); }}>
+                    <X />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {reader && (
-        <div className="neo-scrim" onClick={(e) => e.target === e.currentTarget && setReader(null)}>
-          <div className="neo-sheet" role="dialog" aria-label={reader.name}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h2 className="neo-section" style={{ margin: 0 }}>{reader.name}</h2>
-              <button type="button" className="neo-topbar__icon-btn" aria-label="Close reader" onClick={() => setReader(null)}>
-                <Icon name="close" size={20} />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]" onClick={(e) => e.target === e.currentTarget && setReader(null)}>
+          <div className="flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border px-5 py-3">
+              <h2 className="font-semibold">{reader.name}</h2>
+              <button type="button" aria-label="Close reader" onClick={() => setReader(null)} className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
+                <X className="size-4" />
               </button>
             </div>
-            <pre style={{ whiteSpace: "pre-wrap", fontFamily: "var(--font-sans)", fontSize: 15, lineHeight: "24px", maxWidth: 640, margin: "0 auto" }}>
-              {reader.text}
-            </pre>
+            <pre className="overflow-y-auto whitespace-pre-wrap p-5 font-sans text-sm leading-relaxed">{reader.text}</pre>
           </div>
         </div>
       )}
-    </div>
+    </Page>
   );
 }

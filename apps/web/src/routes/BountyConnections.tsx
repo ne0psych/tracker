@@ -1,17 +1,17 @@
-/**
- * S28c — Platform connections & fetch. One row per platform: name, handle,
- * connected state, last sync, token field (write-only; sealed to the vault —
- * never in plain settings), fetch-mode badge, Fetch now, remove. Global sync
- * log (per fetch: ok/fail, rows pulled).
- */
+/** S28c — Connections: token flow (vault-sealed), fetch per platform, sync log. */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { Button, Callout, Icon, TextField, TopBar } from "@ne0/neo-ui";
+import { KeyRound, ShieldCheck, Trash2 } from "lucide-react";
 import { db, type BountyPlatform } from "../db/db.js";
-import { adapters, clearCredential, fetchPlatform, PLATFORMS, recentSyncLog, storeCredential, accountsSnapshot } from "../data/bounty.js";
+import { adapters, accountsSnapshot, clearCredential, fetchPlatform, PLATFORMS, recentSyncLog, storeCredential } from "../data/bounty.js";
 import { useVault } from "../state/vault.js";
-import { Sheet } from "../components/bits.js";
+import { Page, PageHeader, EmptyState } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Field, Input } from "../ui/input.js";
+import { Sheet } from "../ui/sheet.js";
+import { Callout } from "../ui/misc.js";
 
 interface Acct {
   platform: BountyPlatform;
@@ -22,7 +22,6 @@ interface Acct {
 }
 
 export default function BountyConnections(): JSX.Element {
-  const navigate = useNavigate();
   const [accounts, setAccounts] = useState<Acct[]>([]);
   const [log, setLog] = useState<{ id?: number; platform: string; at: number; ok: boolean; fetched: number; message?: string }[]>([]);
   const [tokenFor, setTokenFor] = useState<BountyPlatform | null>(null);
@@ -58,92 +57,105 @@ export default function BountyConnections(): JSX.Element {
   }
 
   return (
-    <div className="neo-screen">
-      <TopBar variant="sub" title="Platform connections" onBack={() => navigate("/bounty")} />
-      <div className="neo-content">
+    <Page>
+      <PageHeader title="Connections" description="Platform tokens are sealed in the vault and decrypted per fetch only." />
+
+      <div className="space-y-4">
         {!vault.hasBlob && (
-          <Callout kind="warning">
-            Tokens are sealed in the vault — create a vault passphrase first (Settings → Vault & Sync).
-          </Callout>
+          <Callout tone="warning">Tokens are sealed in the vault — create a vault passphrase first (Settings → Vault & sync).</Callout>
         )}
         {vault.hasBlob && vault.dek === null && (
-          <Callout kind="warning">Vault is locked — unlock it in Settings → Vault & Sync to store or use tokens.</Callout>
+          <Callout tone="warning">Vault is locked — unlock it in Settings to store or use tokens.</Callout>
+        )}
+        {note && <Callout tone="info">{note}</Callout>}
+
+        {PLATFORMS.length === 0 ? null : (
+          <Card>
+            <CardContent className="p-2">
+              <div className="divide-y divide-border">
+                {PLATFORMS.map((p) => {
+                  const acct = accounts.find((a) => a.platform === p.key);
+                  const connected = Boolean(acct?.credRef);
+                  return (
+                    <div key={p.key} className="flex flex-wrap items-center gap-3 px-2 py-3">
+                      <ShieldCheck className={connected ? "size-5 text-primary" : "size-5 text-muted-foreground"} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-medium">{p.label}</p>
+                          <Badge variant={connected ? "success" : "outline"}>{connected ? "connected" : "not connected"}</Badge>
+                          <Badge variant="outline" className="font-mono text-[10px]">{p.needsProxy ? "proxy" : "direct"}</Badge>
+                        </div>
+                        <p className="font-mono text-xs text-muted-foreground">
+                          {acct?.handle ? `${acct.handle} · ` : ""}
+                          {acct?.lastSyncAt ? `last sync ${new Date(acct.lastSyncAt).toLocaleString()}` : "never synced"}
+                        </p>
+                      </div>
+                      <div className="flex gap-1.5">
+                        <Button variant={connected ? "secondary" : "default"} size="sm" onClick={() => { setTokenFor(p.key); setHandle(acct?.handle ?? ""); }}>
+                          {connected ? "Update token" : "Connect"}
+                        </Button>
+                        {connected && (
+                          <>
+                            <Button variant="outline" size="sm" disabled={busy !== null} onClick={async () => {
+                              setBusy(p.key);
+                              setNote(null);
+                              const r = await fetchPlatform(p.key);
+                              setNote(`${p.label}: ${r.added} new, ${r.updated} updated.`);
+                              setBusy(null);
+                              refresh();
+                            }}>
+                              {busy === p.key ? "…" : "Fetch now"}
+                            </Button>
+                            <Button variant="ghost" size="icon" aria-label={`Remove ${p.label}`} onClick={async () => { await clearCredential(p.key); refresh(); }}>
+                              <Trash2 />
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </CardContent>
+          </Card>
         )}
 
-        {note && <Callout kind="info">{note}</Callout>}
-
-        <div className="neo-card" style={{ padding: 0 }}>
-          {PLATFORMS.map((p) => {
-            const acct = accounts.find((a) => a.platform === p.key);
-            const connected = Boolean(acct?.credRef);
-            return (
-              <div key={p.key} className="neo-list-row" style={{ cursor: "default", alignItems: "flex-start" }}>
-                <span className="neo-list-row__tile"><Icon name={connected ? "lock" : "info"} size={18} /></span>
-                <div className="neo-list-row__body">
-                  <span className="neo-list-row__title">{p.label}</span>
-                  <span className="neo-list-row__subtitle neo-list-row__subtitle--mono">
-                    {connected ? `connected${acct?.handle ? ` · ${acct.handle}` : ""}` : "not connected"}
-                    {acct?.lastSyncAt ? ` · last sync ${new Date(acct.lastSyncAt).toLocaleString()}` : ""}
-                    {" · "}
-                    {p.needsProxy ? "proxy" : "direct"}
-                  </span>
-                </div>
-                <div style={{ display: "grid", gap: "var(--sp-xs)", justifyItems: "end" }}>
-                  <Button compact variant={connected ? "secondary" : "tonal"} label={connected ? "Update token" : "Connect"} onClick={() => { setTokenFor(p.key); setHandle(acct?.handle ?? ""); }} />
-                  {connected && (
-                    <div style={{ display: "flex", gap: "var(--sp-xs)" }}>
-                      <Button compact variant="secondary" label={busy === p.key ? "…" : "Fetch now"} disabled={busy !== null} onClick={async () => {
-                        setBusy(p.key);
-                        setNote(null);
-                        const r = await fetchPlatform(p.key);
-                        setNote(`${p.label}: ${r.added} new, ${r.updated} updated.`);
-                        setBusy(null);
-                        refresh();
-                      }} />
-                      <Button compact variant="danger" label="Remove" onClick={async () => {
-                        await clearCredential(p.key);
-                        refresh();
-                      }} />
+        <section>
+          <h2 className="mb-2 text-sm font-semibold text-muted-foreground">SYNC LOG</h2>
+          <Card>
+            <CardContent className="p-2">
+              {log.length === 0 && <p className="p-4 text-sm text-muted-foreground">No fetches yet.</p>}
+              <div className="divide-y divide-border">
+                {log.map((l) => (
+                  <div key={l.id} className="flex items-center gap-3 px-2 py-2.5">
+                    <Badge variant={l.ok ? "success" : "destructive"}>{l.ok ? "ok" : "fail"}</Badge>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm">{l.platform} — {l.ok ? `${l.fetched} rows` : "failed"}</p>
+                      {l.message && <p className="truncate text-xs text-muted-foreground">{l.message}</p>}
                     </div>
-                  )}
-                </div>
+                    <span className="font-mono text-xs text-muted-foreground">{new Date(l.at).toLocaleTimeString()}</span>
+                  </div>
+                ))}
               </div>
-            );
-          })}
-        </div>
+            </CardContent>
+          </Card>
+        </section>
 
-        <h2 className="neo-mono-label" style={{ margin: "var(--sp-l) 0 var(--sp-s)" }}>SYNC LOG</h2>
-        <div className="neo-card" style={{ padding: 0 }}>
-          {log.length === 0 && <p className="neo-list-row__subtitle" style={{ margin: "var(--sp-m)" }}>No fetches yet.</p>}
-          {log.map((l) => (
-            <div key={l.id} className="neo-list-row" style={{ cursor: "default" }}>
-              <div className="neo-list-row__body">
-                <span className="neo-list-row__title" style={{ fontSize: "var(--type-body-small-size)" }}>
-                  {l.platform} — {l.ok ? `ok, ${l.fetched} rows` : "failed"}
-                </span>
-                {l.message && <span className="neo-list-row__subtitle">{l.message}</span>}
-              </div>
-              <span className="neo-mono-body">{new Date(l.at).toLocaleTimeString()}</span>
-            </div>
-          ))}
-        </div>
-
-        <Callout kind="neutral">
+        <Callout tone="primary" icon={KeyRound}>
           Tokens are decrypted in memory only for the duration of a fetch, sent as one-shot request
-          headers through the proxy, and never logged. HackerOne expects `email:api_token` encoded as
-          Basic auth; GitHub expects a PAT with the security-events scope.
+          headers through the proxy, and never logged. HackerOne expects `email:api_token` as Basic
+          auth; GitHub expects a PAT with security-events scope.
         </Callout>
       </div>
 
       <Sheet open={tokenFor !== null} title={`Connect ${PLATFORMS.find((p) => p.key === tokenFor)?.label ?? ""}`} onClose={() => setTokenFor(null)}>
-        <TextField label="Handle / username (optional)" value={handle} onChange={(e) => setHandle(e.target.value)} />
-        <TextField label="API token (write-only — stored encrypted)" password value={token} onChange={(e) => setToken(e.target.value)} />
-        <Callout kind="warning">
-          The token is sealed with the vault DEK immediately and never displayed again. It is never
-          written to plain settings or logs.
-        </Callout>
-        <Button label="Save token" fullWidth disabled={!token.trim()} onClick={saveToken} />
+        <Field label="Handle / username (optional)"><Input value={handle} onChange={(e) => setHandle(e.target.value)} /></Field>
+        <Field label="API token (write-only, stored encrypted)"><Input type="password" value={token} onChange={(e) => setToken(e.target.value)} /></Field>
+        <Callout tone="warning">Sealed with the vault DEK immediately, never displayed again, never written to plain settings or logs.</Callout>
+        <Button className="w-full" disabled={!token.trim()} onClick={saveToken}>Save token</Button>
       </Sheet>
-    </div>
+    </Page>
   );
 }
+
+void EmptyState;

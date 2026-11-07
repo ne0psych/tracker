@@ -9,13 +9,19 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@ne0/crypto": "workspace:*",
     "@ne0/domain": "workspace:*",
-    "@ne0/neo-ui": "workspace:*",
+    "@tailwindcss/vite": "^4.3.4",
+    "clsx": "^2.1.1",
     "dexie": "^4.0.11",
+    "lucide-react": "^1.69.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.9.0",
+    "tailwind-merge": "^3.7.0",
+    "tailwindcss": "^4.3.4",
     "workbox-window": "^7.3.0",
     "zustand": "^5.0.8"
   },

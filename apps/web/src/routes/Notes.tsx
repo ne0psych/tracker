@@ -1,16 +1,16 @@
-/**
- * S17 — Notes list (search, tag filter chips, rows with 2-line preview and
- * mono tag chips, delete) + S18 editor sheet: Title, Note, comma-separated
- * tags with live chip preview, sticky Save (enabled when title or body
- * non-blank), unsaved-changes confirm. FTS via noteFts (§6.3).
- */
+/** S17/S18 — Notes: search, tag chips, editor sheet with unsaved guard, FTS. */
 
 import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { Button, Callout, Chip, Fab, SearchField, TextField, TopBar } from "@ne0/neo-ui";
+import { StickyNote, Trash2 } from "lucide-react";
 import { db, uuid, type Note } from "../db/db.js";
 import { deleteNote, saveNote } from "../data/fts.js";
-import { Sheet } from "../components/bits.js";
+import { Page, PageHeader, EmptyState } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Field, Input, Textarea } from "../ui/input.js";
+import { Callout } from "../ui/misc.js";
+import { Sheet } from "../ui/sheet.js";
 
 interface Draft {
   rowid?: number;
@@ -27,7 +27,6 @@ function blankDraft(): Draft {
 }
 
 export default function Notes(): JSX.Element {
-  const navigate = useNavigate();
   const [notes, setNotes] = useState<Note[]>([]);
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState<string | null>(null);
@@ -74,56 +73,64 @@ export default function Notes(): JSX.Element {
   }
 
   return (
-    <div className="neo-screen">
-      <TopBar variant="sub" title="Notes" onBack={() => navigate("/")} />
-      <div className="neo-content">
-        <SearchField value={query} onChange={setQuery} placeholder="Search notes" />
-        {allTags.length > 0 && (
-          <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap" }}>
-            {allTags.map((t) => (
-              <Chip key={t} label={t} selected={tag === t} onClick={() => setTag(tag === t ? null : t)} />
-            ))}
-          </div>
-        )}
+    <Page>
+      <PageHeader
+        title="Notes"
+        description="Full-text search across everything you write."
+        actions={<Button onClick={() => setDraft(blankDraft())}>New note</Button>}
+      />
 
-        {visible.length === 0 ? (
-          <Callout kind="neutral">{query ? "No notes match." : "No notes yet — capture the first thought."}</Callout>
-        ) : (
-          visible.map((n) => {
+      <Input type="search" placeholder="Search notes…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search notes" className="mb-3" />
+
+      {allTags.length > 0 && (
+        <div className="mb-4 flex flex-wrap gap-1.5">
+          {allTags.map((t) => (
+            <button
+              key={t}
+              type="button"
+              aria-pressed={tag === t}
+              onClick={() => setTag(tag === t ? null : t)}
+              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${tag === t ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {visible.length === 0 ? (
+        <EmptyState icon={StickyNote} title={query ? "No notes match" : "No notes yet"} description={query ? "Try a different word." : "Capture the first thought."} />
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {visible.map((n) => {
             const tags = n.tagsCsv.split(",").map((s) => s.trim()).filter(Boolean);
             return (
-              <div key={n.uuid} className="neo-card">
-                <button
-                  type="button"
-                  style={{ background: "none", border: 0, padding: 0, textAlign: "start", width: "100%", cursor: "pointer", color: "inherit" }}
-                  onClick={() =>
-                    setDraft({
-                      rowid: n.rowid, uuid: n.uuid, title: n.title, body: n.body,
-                      tagsCsv: n.tagsCsv, createdAt: n.createdAt, dirty: false,
-                    })
-                  }
-                >
-                  <span className="neo-card-title" style={{ display: "block" }}>{n.title || "Untitled"}</span>
-                  <span className="neo-list-row__subtitle" style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-                    {n.body}
-                  </span>
-                  <div style={{ display: "flex", gap: "var(--sp-xs)", flexWrap: "wrap", marginTop: "var(--sp-s)" }}>
-                    {tags.map((t) => <span key={t} className="neo-mono-label">{t}</span>)}
+              <Card key={n.uuid} className="group cursor-pointer transition-colors hover:border-primary/40" onClick={() =>
+                setDraft({ rowid: n.rowid, uuid: n.uuid, title: n.title, body: n.body, tagsCsv: n.tagsCsv, createdAt: n.createdAt, dirty: false })
+              }>
+                <CardContent className="p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="font-semibold">{n.title || "Untitled"}</h3>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${n.title || "note"}`}
+                      className="opacity-0 transition-opacity group-hover:opacity-100"
+                      onClick={async (e) => { e.stopPropagation(); await deleteNote(n); refresh(); }}
+                    >
+                      <Trash2 className="size-4 text-muted-foreground hover:text-destructive" />
+                    </button>
                   </div>
-                </button>
-                <div style={{ display: "flex", justifyContent: "space-between", marginTop: "var(--sp-s)" }}>
-                  <span className="neo-mono-body">{new Date(n.updatedAt).toLocaleDateString()}</span>
-                  <button type="button" className="neo-topbar__icon-btn" style={{ width: 40, height: 40 }} aria-label={`Delete ${n.title || "note"}`} onClick={async () => { await deleteNote(n); refresh(); }}>
-                    ✕
-                  </button>
-                </div>
-              </div>
+                  <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{n.body}</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                    {tags.map((t) => <Badge key={t} variant="outline" className="font-mono text-[10px]">{t}</Badge>)}
+                    <span className="ml-auto text-xs text-muted-foreground">{new Date(n.updatedAt).toLocaleDateString()}</span>
+                  </div>
+                </CardContent>
+              </Card>
             );
-          })
-        )}
-      </div>
-
-      <Fab icon="plus" label="New note" onClick={() => setDraft(blankDraft())} />
+          })}
+        </div>
+      )}
 
       <Sheet
         open={draft !== null}
@@ -135,42 +142,24 @@ export default function Notes(): JSX.Element {
       >
         {draft && (
           <>
-            <TextField label="Title" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value, dirty: true })} />
-            <div className="neo-field">
-              <label className="neo-field__label" htmlFor="note-body">Note</label>
-              <textarea
-                id="note-body"
-                className="neo-field__input"
-                style={{ minHeight: 280 }}
-                value={draft.body}
-                onChange={(e) => setDraft({ ...draft, body: e.target.value, dirty: true })}
-              />
-            </div>
-            <TextField
-              label="Tags (comma-separated)"
-              value={draft.tagsCsv}
-              onChange={(e) => setDraft({ ...draft, tagsCsv: e.target.value, dirty: true })}
-            />
-            <div style={{ display: "flex", gap: "var(--sp-xs)", flexWrap: "wrap" }}>
+            <Field label="Title"><Input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value, dirty: true })} /></Field>
+            <Field label="Note"><Textarea rows={9} className="min-h-[220px]" value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value, dirty: true })} /></Field>
+            <Field label="Tags (comma-separated)"><Input value={draft.tagsCsv} onChange={(e) => setDraft({ ...draft, tagsCsv: e.target.value, dirty: true })} /></Field>
+            <div className="flex flex-wrap gap-1.5">
               {draft.tagsCsv.split(",").map((s) => s.trim()).filter(Boolean).map((t) => (
-                <span key={t} className="neo-mono-label">{t}</span>
+                <Badge key={t} variant="outline" className="font-mono text-[10px]">{t}</Badge>
               ))}
             </div>
-            <Button
-              label="Save"
-              fullWidth
-              disabled={!draft.title.trim() && !draft.body.trim()}
-              onClick={save}
-            />
+            <Button className="w-full" disabled={!draft.title.trim() && !draft.body.trim()} onClick={save}>Save note</Button>
           </>
         )}
       </Sheet>
 
       <Sheet open={confirmDiscard} title="Discard changes?" onClose={() => setConfirmDiscard(false)}>
-        <Callout kind="warning">This note has unsaved changes.</Callout>
-        <Button variant="danger" label="Discard" fullWidth onClick={() => { setConfirmDiscard(false); setDraft(null); }} />
-        <Button variant="secondary" label="Keep editing" fullWidth onClick={() => setConfirmDiscard(false)} />
+        <Callout tone="warning">This note has unsaved changes.</Callout>
+        <Button variant="destructive" className="w-full" onClick={() => { setConfirmDiscard(false); setDraft(null); }}>Discard</Button>
+        <Button variant="secondary" className="w-full" onClick={() => setConfirmDiscard(false)}>Keep editing</Button>
       </Sheet>
-    </div>
+    </Page>
   );
 }

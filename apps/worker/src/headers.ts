@@ -7,7 +7,7 @@ export function securityHeaders(res: Response): Response {
     [
       "default-src 'self'",
       "script-src 'self'",
-      "style-src 'self'",
+      "style-src 'self' 'unsafe-inline'", // inline style attrs for dynamic widths (CSP: scripts stay strict)
       "img-src 'self' blob:",
       "font-src 'self'",
       "connect-src 'self'",

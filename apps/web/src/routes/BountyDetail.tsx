@@ -1,21 +1,28 @@
-/**
- * S28b — Finding detail: platform tile + reportRef, report URL as an external
- * link (rel=noopener), editable severity/status chips, bounty + currency,
- * program, asset, timeline Reported → Triaged → Resolved → Disclosed, tags,
- * markdown notes rendered as sanitized plain text (no raw HTML, ever — §12),
- * provenance. Edit sheet = manual-entry fields; Delete confirms.
- */
+/** S28b — Finding detail: header, editable chips, timeline, notes (text-only). */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Button, Callout, Chip, EmptyState, Icon, TextField, TopBar } from "@ne0/neo-ui";
+import { ChevronLeft, ExternalLink, Pencil, Trash2 } from "lucide-react";
 import { db, type BountyReport } from "../db/db.js";
 import { platformLabel } from "../data/bounty.js";
-import { platformLetter } from "./Bounty.js";
-import { Sheet } from "../components/bits.js";
+import { Page, PageHeader } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Field, Input, Textarea } from "../ui/input.js";
+import { Sheet } from "../ui/sheet.js";
+import { Callout } from "../ui/misc.js";
+import { cn } from "../lib/utils.js";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 const STATUSES = ["new", "triaged", "in_progress", "resolved", "duplicate", "informative", "not_applicable", "spam"] as const;
+const SEV_CLASS: Record<string, string> = {
+  critical: "border-red-500/40 bg-red-500/15 text-red-500",
+  high: "border-orange-500/40 bg-orange-500/15 text-orange-500",
+  medium: "border-amber-500/40 bg-amber-500/15 text-amber-500",
+  low: "border-sky-500/40 bg-sky-500/15 text-sky-500",
+  info: "border-slate-400/40 bg-slate-400/15 text-slate-400",
+};
 
 export default function BountyDetail(): JSX.Element {
   const { reportId } = useParams();
@@ -35,10 +42,9 @@ export default function BountyDetail(): JSX.Element {
 
   if (!report) {
     return (
-      <div className="neo-screen">
-        <TopBar variant="sub" title="Finding" onBack={() => navigate("/bounty")} />
-        <EmptyState icon="bug" title="Finding not found" />
-      </div>
+      <Page>
+        <p className="py-10 text-center text-sm text-muted-foreground">Finding not found.</p>
+      </Page>
     );
   }
 
@@ -55,149 +61,141 @@ export default function BountyDetail(): JSX.Element {
   ];
 
   return (
-    <div className="neo-screen">
-      <TopBar
-        variant="sub"
+    <Page>
+      <button type="button" onClick={() => navigate("/bounty")} className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground">
+        <ChevronLeft className="size-4" /> Bounty tracker
+      </button>
+      <PageHeader
         title={report.title}
-        onBack={() => navigate("/bounty")}
         actions={
-          <button type="button" className="neo-topbar__icon-btn" style={{ width: 40, height: 40 }} aria-label="Edit finding" onClick={() => setEditing(report)}>
-            <Icon name="edit" size={18} />
-          </button>
+          <>
+            {report.url && (
+              <a href={report.url} target="_blank" rel="noopener noreferrer">
+                <Button variant="secondary"><ExternalLink className="size-4" /> Open</Button>
+              </a>
+            )}
+            <Button variant="outline" size="icon" aria-label="Edit finding" onClick={() => setEditing(report)}>
+              <Pencil />
+            </Button>
+          </>
         }
       />
-      <div className="neo-content">
-        <div className="neo-card" style={{ display: "flex", gap: "var(--sp-m)", alignItems: "center" }}>
-          <span className="neo-list-row__tile" style={{ fontFamily: "var(--font-mono)", fontWeight: 700 }}>
-            {platformLetter(report.platform)}
-          </span>
-          <div className="neo-list-row__body">
-            <span className="neo-list-row__title">{platformLabel(report.platform)}</span>
-            <span className="neo-mono-body">{report.reportRef}</span>
-          </div>
-          {report.url && (
-            <a href={report.url} target="_blank" rel="noopener noreferrer" className="neo-btn neo-btn--tonal neo-btn--compact" style={{ textDecoration: "none" }}>
-              Open <Icon name="chevron-right" size={14} />
-            </a>
-          )}
-        </div>
 
-        <div className="neo-card" style={{ display: "grid", gap: "var(--sp-m)" }}>
-          <div>
-            <span className="neo-field__label">Severity</span>
-            <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap", marginTop: "var(--sp-xs)" }}>
+      <div className="space-y-4">
+        <Card>
+          <CardContent className="flex flex-wrap items-center gap-2 p-4">
+            <Badge variant="outline" className="font-mono">{platformLabel(report.platform)}</Badge>
+            <span className="font-mono text-xs text-muted-foreground">{report.reportRef}</span>
+            <div className="ml-auto flex flex-wrap gap-1.5">
               {SEVERITIES.map((s) => (
-                <Chip key={s} label={s} selected={report.severity === s} onClick={() => patch({ severity: s })} />
+                <button key={s} type="button" aria-pressed={report.severity === s} onClick={() => patch({ severity: s })}
+                  className={cn("rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize transition-opacity", report.severity === s ? SEV_CLASS[s] : "border-border text-muted-foreground opacity-60 hover:opacity-100")}>
+                  {s}
+                </button>
               ))}
             </div>
-          </div>
-          <div>
-            <span className="neo-field__label">Status</span>
-            <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap", marginTop: "var(--sp-xs)" }}>
+            <div className="flex w-full flex-wrap gap-1.5">
               {STATUSES.map((s) => (
-                <Chip key={s} label={s.replace("_", " ")} selected={report.status === s} onClick={() => patch({ status: s })} />
+                <button key={s} type="button" aria-pressed={report.status === s} onClick={() => patch({ status: s })}
+                  className={cn("rounded-full border px-2.5 py-0.5 text-xs font-medium", report.status === s ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground")}>
+                  {s.replace("_", " ")}
+                </button>
               ))}
             </div>
-          </div>
+          </CardContent>
+        </Card>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Stat label="Bounty" value={report.bountyAmount ? `${report.bountyAmount.toLocaleString()} ${report.currency ?? ""}` : "—"} />
+          <Stat label="Program" value={report.program ?? "—"} />
+          <Stat label="Asset" value={report.asset ?? "—"} />
+          <Stat label="Source" value={report.source} />
         </div>
 
-        <div className="neo-card" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
-          <Stat label="BOUNTY" value={report.bountyAmount ? `${report.bountyAmount.toLocaleString()} ${report.currency ?? ""}` : "—"} />
-          <Stat label="PROGRAM" value={report.program ?? "—"} />
-          <Stat label="ASSET" value={report.asset ?? "—"} />
-          <Stat label="SOURCE" value={report.source} />
-        </div>
-
-        <div className="neo-card">
-          <span className="neo-mono-label">TIMELINE</span>
-          <div style={{ display: "grid", gap: "var(--sp-s)", marginTop: "var(--sp-m)" }}>
-            {timeline.map(([label, at]) => (
-              <div key={label} style={{ display: "flex", gap: "var(--sp-m)", alignItems: "center" }}>
-                <span style={{
-                  width: 10, height: 10, borderRadius: "50%", flexShrink: 0,
-                  background: at ? "var(--accent)" : "var(--outline)",
-                }} />
-                <span style={{ fontWeight: 600, fontSize: "var(--type-body-small-size)" }}>{label}</span>
-                <span className="neo-mono-body">{at ? new Date(at).toLocaleDateString() : "—"}</span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <Card>
+          <CardContent className="p-5">
+            <p className="mb-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Timeline</p>
+            <div className="space-y-3">
+              {timeline.map(([label, at]) => (
+                <div key={label} className="flex items-center gap-3">
+                  <span className={cn("size-2.5 shrink-0 rounded-full", at ? "bg-primary" : "bg-border")} />
+                  <span className="w-20 text-sm font-medium">{label}</span>
+                  <span className="font-mono text-xs text-muted-foreground">{at ? new Date(at).toLocaleDateString() : "—"}</span>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
 
         {report.tagsCsv && (
-          <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap" }}>
+          <div className="flex flex-wrap gap-1.5">
             {report.tagsCsv.split(",").map((t) => t.trim()).filter(Boolean).map((t) => (
-              <span key={t} className="neo-mono-label">{t}</span>
+              <Badge key={t} variant="outline" className="font-mono text-[10px]">{t}</Badge>
             ))}
           </div>
         )}
 
         {report.notesMd && (
-          <div className="neo-card">
-            <span className="neo-mono-label">NOTES</span>
-            {/* Sanitized render: text only, no innerHTML — imported markdown can never run. */}
-            <div style={{ whiteSpace: "pre-wrap", marginTop: "var(--sp-m)" }}>{report.notesMd}</div>
-          </div>
+          <Card>
+            <CardContent className="p-5">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Notes</p>
+              {/* Sanitized render: text only, never innerHTML — imported markdown can't run. */}
+              <div className="whitespace-pre-wrap text-sm leading-relaxed">{report.notesMd}</div>
+            </CardContent>
+          </Card>
         )}
 
-        <Callout kind="neutral">
+        <Callout tone="info">
           {report.source === "fetch" ? "Fetched from the platform" : report.source === "import" ? "Imported from a file" : "Added manually"}
-          {" · "}
-          updated {new Date(report.updatedAt).toLocaleString()}
+          {" · updated "}
+          {new Date(report.updatedAt).toLocaleString()}
         </Callout>
 
-        <Button variant="danger" label="Delete finding" fullWidth onClick={() => setConfirmDelete(true)} />
+        <Button variant="destructive" className="w-full" onClick={() => setConfirmDelete(true)}>
+          <Trash2 className="size-4" /> Delete finding
+        </Button>
       </div>
 
       <Sheet open={editing !== null} title="Edit finding" onClose={() => setEditing(null)}>
         {editing && (
           <>
-            <TextField label="Title" value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
-            <TextField label="Report URL" value={editing.url ?? ""} onChange={(e) => setEditing({ ...editing, url: e.target.value || undefined })} />
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
-              <TextField label="Bounty" type="number" value={editing.bountyAmount !== undefined ? String(editing.bountyAmount) : ""} onChange={(e) => setEditing({ ...editing, bountyAmount: e.target.value ? Number(e.target.value) : undefined })} />
-              <TextField label="Currency" value={editing.currency ?? ""} onChange={(e) => setEditing({ ...editing, currency: e.target.value || undefined })} />
+            <Field label="Title"><Input value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} /></Field>
+            <Field label="Report URL"><Input value={editing.url ?? ""} onChange={(e) => setEditing({ ...editing, url: e.target.value || undefined })} /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Bounty"><Input type="number" value={editing.bountyAmount !== undefined ? String(editing.bountyAmount) : ""} onChange={(e) => setEditing({ ...editing, bountyAmount: e.target.value ? Number(e.target.value) : undefined })} /></Field>
+              <Field label="Currency"><Input value={editing.currency ?? ""} onChange={(e) => setEditing({ ...editing, currency: e.target.value || undefined })} /></Field>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
-              <TextField label="Program" value={editing.program ?? ""} onChange={(e) => setEditing({ ...editing, program: e.target.value || undefined })} />
-              <TextField label="Asset" value={editing.asset ?? ""} onChange={(e) => setEditing({ ...editing, asset: e.target.value || undefined })} />
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Program"><Input value={editing.program ?? ""} onChange={(e) => setEditing({ ...editing, program: e.target.value || undefined })} /></Field>
+              <Field label="Asset"><Input value={editing.asset ?? ""} onChange={(e) => setEditing({ ...editing, asset: e.target.value || undefined })} /></Field>
             </div>
-            <TextField label="Tags (comma-separated)" value={editing.tagsCsv ?? ""} onChange={(e) => setEditing({ ...editing, tagsCsv: e.target.value || undefined })} />
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
-              <TextField label="Reported at" type="date" value={editing.reportedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, reportedAt: e.target.value || undefined })} />
-              <TextField label="Triaged at" type="date" value={editing.triagedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, triagedAt: e.target.value || undefined })} />
-              <TextField label="Resolved at" type="date" value={editing.resolvedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, resolvedAt: e.target.value || undefined })} />
-              <TextField label="Disclosed at" type="date" value={editing.disclosedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, disclosedAt: e.target.value || undefined })} />
+            <Field label="Tags (comma-separated)"><Input value={editing.tagsCsv ?? ""} onChange={(e) => setEditing({ ...editing, tagsCsv: e.target.value || undefined })} /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Reported"><Input type="date" value={editing.reportedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, reportedAt: e.target.value || undefined })} /></Field>
+              <Field label="Triaged"><Input type="date" value={editing.triagedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, triagedAt: e.target.value || undefined })} /></Field>
+              <Field label="Resolved"><Input type="date" value={editing.resolvedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, resolvedAt: e.target.value || undefined })} /></Field>
+              <Field label="Disclosed"><Input type="date" value={editing.disclosedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, disclosedAt: e.target.value || undefined })} /></Field>
             </div>
-            <div className="neo-field">
-              <label className="neo-field__label" htmlFor="bounty-notes">Notes (markdown, rendered as text)</label>
-              <textarea id="bounty-notes" className="neo-field__input" rows={5} value={editing.notesMd ?? ""} onChange={(e) => setEditing({ ...editing, notesMd: e.target.value || undefined })} />
-            </div>
-            <Button label="Save" fullWidth onClick={async () => {
-              await patch(editing);
-              setEditing(null);
-            }} />
+            <Field label="Notes (rendered as text)"><Textarea rows={5} value={editing.notesMd ?? ""} onChange={(e) => setEditing({ ...editing, notesMd: e.target.value || undefined })} /></Field>
+            <Button className="w-full" onClick={async () => { await patch(editing); setEditing(null); }}>Save changes</Button>
           </>
         )}
       </Sheet>
 
       <Sheet open={confirmDelete} title="Delete finding?" onClose={() => setConfirmDelete(false)}>
-        <Callout kind="danger">“{report.title}” will be removed from your tracker.</Callout>
-        <Button variant="danger" label="Delete" fullWidth onClick={async () => {
-          await db.bountyReports.delete(report.id);
-          navigate("/bounty");
-        }} />
-        <Button variant="secondary" label="Cancel" fullWidth onClick={() => setConfirmDelete(false)} />
+        <Callout tone="destructive">“{report.title}” will be removed from your tracker.</Callout>
+        <Button variant="destructive" className="w-full" onClick={async () => { await db.bountyReports.delete(report.id); navigate("/bounty"); }}>Delete</Button>
+        <Button variant="secondary" className="w-full" onClick={() => setConfirmDelete(false)}>Cancel</Button>
       </Sheet>
-    </div>
+    </Page>
   );
 }
 
 function Stat({ label, value }: { label: string; value: string }): JSX.Element {
   return (
-    <div style={{ background: "var(--surface-alt)", borderRadius: "var(--radius-md)", padding: "var(--sp-m)" }}>
-      <span className="neo-mono-label">{label}</span>
-      <div className="neo-mono-body" style={{ fontSize: "var(--type-body-size)", overflowWrap: "anywhere" }}>{value}</div>
+    <div className="rounded-xl border border-border bg-card p-3">
+      <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="mt-0.5 truncate font-mono text-sm font-semibold">{value}</p>
     </div>
   );
 }

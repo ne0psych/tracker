@@ -1,14 +1,17 @@
-/**
- * S12 — Trackers list + editor sheet (name, type chips number/duration/rating/
- * checklist/text, unit hidden for checklist/text/rating, direction up/down/none)
- * + detail (sparkline, stats, history, delete confirm).
- */
+/** S12 — Trackers list + editor sheet + detail (sparkline, stats, history). */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Button, Callout, EmptyState, Fab, Icon, Segmented, Sparkline, TextField, TopBar } from "@ne0/neo-ui";
+import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { db, uuid, type Tracker, type TrackerEntry } from "../db/db.js";
-import { Sheet } from "../components/bits.js";
+import { Page, PageHeader, EmptyState } from "../ui/misc.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Field, Input } from "../ui/input.js";
+import { Segmented } from "../ui/tabs.js";
+import { Sheet } from "../ui/sheet.js";
+import { Callout } from "../ui/misc.js";
+import { cn } from "../lib/utils.js";
 
 type TrackerType = Tracker["type"];
 const TYPES: { value: TrackerType; label: string }[] = [
@@ -34,7 +37,7 @@ export default function Trackers(): JSX.Element {
   const [draft, setDraft] = useState<Draft | null>(null);
 
   const refresh = useCallback(async () => {
-    setTrackers((await db.trackers.orderBy("createdAt").toArray()));
+    setTrackers(await db.trackers.orderBy("createdAt").toArray());
   }, []);
 
   useEffect(() => {
@@ -53,57 +56,54 @@ export default function Trackers(): JSX.Element {
   }
 
   return (
-    <div className="neo-screen">
-      <TopBar variant="sub" title="Trackers" onBack={() => navigate("/more")} />
-      <div className="neo-content">
-        {trackers.length === 0 ? (
-          <EmptyState icon="bolt" title="No trackers yet" body="Track numbers, durations, ratings or simple checklists over time." />
-        ) : (
-          <div className="neo-card" style={{ padding: 0 }}>
-            {trackers.map((t) => {
-              const dirIcon = t.direction === "up" ? "chevron-right" : t.direction === "down" ? "chevron-left" : "info";
-              return (
-                <button key={t.id} type="button" className="neo-list-row" style={{ width: "100%" }} onClick={() => navigate(`/trackers/${t.id}`)}>
-                  <span className="neo-list-row__tile"><Icon name={dirIcon} size={18} /></span>
-                  <div className="neo-list-row__body">
-                    <span className="neo-list-row__title">{t.name}</span>
-                    <span className="neo-list-row__subtitle neo-list-row__subtitle--mono">
-                      {t.type}{t.unit ? ` · ${t.unit}` : ""}
-                    </span>
+    <Page>
+      <PageHeader
+        title="Trackers"
+        description="Numbers, durations, ratings — over time."
+        actions={<Button onClick={() => setDraft({ name: "", type: "number", unit: "", direction: "up" })}><Plus /> New tracker</Button>}
+      />
+
+      {trackers.length === 0 ? (
+        <EmptyState icon={Plus} title="No trackers yet" description="Track anything measurable — pages read, km run, mood ratings." />
+      ) : (
+        <Card>
+          <CardContent className="p-2">
+            <div className="divide-y divide-border">
+              {trackers.map((t) => (
+                <button key={t.id} type="button" className="flex w-full items-center gap-3 px-2 py-3 text-left transition-colors hover:bg-accent/50" onClick={() => navigate(`/trackers/${t.id}`)}>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{t.name}</p>
+                    <p className="font-mono text-xs text-muted-foreground">{t.type}{t.unit ? ` · ${t.unit}` : ""} · {t.direction}</p>
                   </div>
-                  <Icon name="chevron-right" size={18} />
+                  <ChevronRight className="size-4 text-muted-foreground" />
                 </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-      <Fab icon="plus" label="New tracker" onClick={() => setDraft({ name: "", type: "number", unit: "", direction: "up" })} />
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Sheet open={draft !== null} title={draft?.id ? "Edit tracker" : "New tracker"} onClose={() => setDraft(null)}>
         {draft && (
           <>
-            <TextField label="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            <div>
-              <span className="neo-field__label">Type</span>
-              <Segmented options={TYPES.map((t) => t.label)} value={TYPES.find((t) => t.value === draft.type)!.label} onChange={(v) => setDraft({ ...draft, type: TYPES.find((t) => t.label === v)!.value })} />
-            </div>
+            <Field label="Name"><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>
+            <Field label="Type">
+              <Segmented options={TYPES.map((t) => t.label)} value={TYPES.find((t) => t.value === draft.type)!.label} onChange={(v) => setDraft({ ...draft, type: TYPES.find((t) => t.label === v)!.value })} className="flex-wrap" />
+            </Field>
             {!UNIT_HIDDEN.includes(draft.type) && (
-              <TextField label="Unit" value={draft.unit} placeholder="km, pages, cups…" onChange={(e) => setDraft({ ...draft, unit: e.target.value })} />
+              <Field label="Unit"><Input value={draft.unit} placeholder="km, pages, cups…" onChange={(e) => setDraft({ ...draft, unit: e.target.value })} /></Field>
             )}
-            <div>
-              <span className="neo-field__label">Direction</span>
+            <Field label="Direction">
               <Segmented options={["up", "down", "none"]} value={draft.direction} onChange={(v) => setDraft({ ...draft, direction: v as Tracker["direction"] })} />
-            </div>
-            <Button label="Save" disabled={!draft.name.trim()} fullWidth onClick={save} />
+            </Field>
+            <Button className="w-full" disabled={!draft.name.trim()} onClick={save}>Save tracker</Button>
           </>
         )}
       </Sheet>
-    </div>
+    </Page>
   );
 }
 
-/** S12 detail — sparkline, stats, history, add entry. */
 export function TrackerDetail(): JSX.Element {
   const { trackerId } = useParams();
   const navigate = useNavigate();
@@ -124,16 +124,16 @@ export function TrackerDetail(): JSX.Element {
 
   if (!tracker) {
     return (
-      <div className="neo-screen">
-        <TopBar variant="sub" title="Tracker" onBack={() => navigate("/trackers")} />
-        <EmptyState icon="bolt" title="Tracker not found" />
-      </div>
+      <Page>
+        <p className="py-10 text-center text-sm text-muted-foreground">Tracker not found.</p>
+      </Page>
     );
   }
 
   const numeric = entries.map((e) => Number(e.value)).filter((n) => !Number.isNaN(n));
   const sum = numeric.reduce((a, b) => a + b, 0);
   const avg = numeric.length > 0 ? sum / numeric.length : 0;
+  const max = Math.max(...numeric, 1);
 
   async function addEntry() {
     if (!trackerId || !value.trim()) return;
@@ -143,74 +143,82 @@ export function TrackerDetail(): JSX.Element {
   }
 
   return (
-    <div className="neo-screen">
-      <TopBar
-        variant="sub"
-        title={tracker.name}
-        onBack={() => navigate("/trackers")}
-        actions={<span className="neo-mono-label">{tracker.type}{tracker.unit ? ` · ${tracker.unit}` : ""}</span>}
-      />
-      <div className="neo-content">
-        <div className="neo-card" style={{ display: "grid", gap: "var(--sp-m)", justifyItems: "start" }}>
-          <Sparkline values={[...numeric].reverse()} width={220} />
-          <div style={{ display: "flex", gap: "var(--sp-xl)", flexWrap: "wrap" }}>
-            <Stat label="COUNT" value={String(entries.length)} />
-            {numeric.length > 0 && <Stat label="TOTAL" value={`${sum}${tracker.unit ? ` ${tracker.unit}` : ""}`} />}
-            {numeric.length > 0 && <Stat label="AVG" value={avg.toFixed(1)} />}
-          </div>
-        </div>
+    <Page>
+      <button type="button" onClick={() => navigate("/trackers")} className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground">
+        ← Trackers
+      </button>
+      <PageHeader title={tracker.name} description={`${tracker.type}${tracker.unit ? ` · ${tracker.unit}` : ""}`} />
 
-        <div className="neo-card">
-          <div style={{ display: "flex", gap: "var(--sp-s)" }}>
-            <input
-              className="neo-field__input"
-              style={{ flex: 1, minHeight: 48 }}
-              placeholder={tracker.type === "text" ? "Log an entry…" : `Value${tracker.unit ? ` (${tracker.unit})` : ""}`}
-              aria-label="New entry"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && addEntry()}
-            />
-            <button type="button" className="neo-btn neo-btn--tonal neo-btn--compact" style={{ height: 48 }} aria-label="Add entry" onClick={addEntry}>
-              <Icon name="plus" size={18} />
-            </button>
-          </div>
-        </div>
-
-        <h2 className="neo-mono-label" style={{ margin: "var(--sp-l) 0 var(--sp-s)" }}>HISTORY</h2>
-        <div className="neo-card" style={{ padding: 0 }}>
-          {entries.length === 0 && <p className="neo-list-row__subtitle" style={{ margin: "var(--sp-m)" }}>No entries yet.</p>}
-          {entries.map((e) => (
-            <div key={e.id} className="neo-list-row" style={{ cursor: "default" }}>
-              <div className="neo-list-row__body">
-                <span className="neo-list-row__title">{e.value}</span>
-                <span className="neo-mono-body">{e.date}</span>
-              </div>
-              <button type="button" className="neo-topbar__icon-btn" style={{ width: 40, height: 40 }} aria-label="Delete entry"
-                onClick={async () => { await db.trackerEntries.delete(e.id); refresh(); }}>
-                <Icon name="close" size={16} />
-              </button>
-            </div>
-          ))}
-        </div>
-
-        <Button variant="danger" label="Delete tracker" fullWidth onClick={() => setConfirmDelete(true)} />
+      <div className="grid grid-cols-3 gap-3">
+        <Stat label="COUNT" value={String(entries.length)} />
+        <Stat label="TOTAL" value={numeric.length > 0 ? `${sum}` : "—"} />
+        <Stat label="AVG" value={numeric.length > 0 ? avg.toFixed(1) : "—"} />
       </div>
 
+      <Card className="mt-4">
+        <CardContent className="flex items-end gap-1.5 p-4">
+          {entries.slice(0, 20).reverse().map((e) => {
+            const n = Number(e.value);
+            const h = Number.isNaN(n) ? 20 : Math.max(6, (n / max) * 80);
+            return (
+              <div key={e.id} className="flex-1 rounded-t bg-primary/70" style={{ height: `${h}px` }} title={`${e.date}: ${e.value}`} />
+            );
+          })}
+          {entries.length === 0 && <p className="text-sm text-muted-foreground">No entries yet.</p>}
+        </CardContent>
+      </Card>
+
+      <Card className="mt-4">
+        <CardContent className="flex gap-2 p-3">
+          <Input
+            placeholder={tracker.type === "text" ? "Log an entry…" : `Value${tracker.unit ? ` (${tracker.unit})` : ""}`}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && addEntry()}
+            aria-label="New entry"
+          />
+          <Button size="icon" onClick={addEntry} aria-label="Add entry"><Plus /></Button>
+        </CardContent>
+      </Card>
+
+      <h3 className="mb-2 mt-6 text-sm font-semibold text-muted-foreground">HISTORY</h3>
+      <Card>
+        <CardContent className="p-2">
+          {entries.length === 0 && <p className="p-4 text-sm text-muted-foreground">No entries yet.</p>}
+          <div className="divide-y divide-border">
+            {entries.map((e) => (
+              <div key={e.id} className="flex items-center gap-3 px-2 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{e.value}</p>
+                  <p className="font-mono text-xs text-muted-foreground">{e.date}</p>
+                </div>
+                <Button variant="ghost" size="icon" aria-label="Delete entry" onClick={async () => { await db.trackerEntries.delete(e.id); refresh(); }}>
+                  <Trash2 />
+                </Button>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Button variant="destructive" className="mt-4 w-full" onClick={() => setConfirmDelete(true)}>Delete tracker</Button>
+
       <Sheet open={confirmDelete} title="Delete tracker?" onClose={() => setConfirmDelete(false)}>
-        <Callout kind="danger">“{tracker.name}” and all its entries will be removed. This cannot be undone.</Callout>
-        <Button variant="danger" label="Delete tracker" fullWidth onClick={async () => { await db.trackers.delete(tracker.id); navigate("/trackers"); }} />
-        <Button variant="secondary" label="Cancel" fullWidth onClick={() => setConfirmDelete(false)} />
+        <Callout tone="destructive">“{tracker.name}” and all its entries will be removed. This cannot be undone.</Callout>
+        <Button variant="destructive" className="w-full" onClick={async () => { await db.trackers.delete(tracker.id); navigate("/trackers"); }}>Delete tracker</Button>
+        <Button variant="secondary" className="w-full" onClick={() => setConfirmDelete(false)}>Cancel</Button>
       </Sheet>
-    </div>
+    </Page>
   );
 }
 
 function Stat({ label, value }: { label: string; value: string }): JSX.Element {
   return (
-    <div>
-      <span className="neo-mono-label">{label}</span>
-      <div className="neo-mono-body" style={{ fontSize: "var(--type-mono-value-size)" }}>{value}</div>
+    <div className="rounded-xl border border-border bg-card p-3 text-center">
+      <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="mt-1 font-mono text-lg font-bold tabular-nums">{value}</p>
     </div>
   );
 }
+
+void cn;

@@ -1,25 +1,29 @@
 /**
- * Theme engine (§3.3): data-theme ∈ auto/light/dark/oled, data-accent ∈ 7 keys,
- * data-density ∈ comfortable/compact — applied to <html> instantly (no reload).
- * Persisted in localStorage for flash-free boot; mirrored into Dexie settings
- * in Phase 1 when the settings screen lands.
+ * Theme engine — Watermelon-style: data-theme ∈ auto/light/dark/oled,
+ * data-accent ∈ 7 keys, applied to <html> instantly. Persisted in
+ * localStorage for flash-free boot.
  */
 
 import { create } from "zustand";
 
 export type ThemeMode = "auto" | "light" | "dark" | "oled";
 export type AccentKey = "slate" | "green" | "blue" | "purple" | "amber" | "pink" | "orange";
-export type Density = "comfortable" | "compact";
 
-export const ACCENTS: AccentKey[] = ["slate", "green", "blue", "purple", "amber", "pink", "orange"];
+export const ACCENTS: { key: AccentKey; label: string; swatch: string }[] = [
+  { key: "green", label: "Watermelon", swatch: "#80cd00" },
+  { key: "blue", label: "Blue", swatch: "#3b82f6" },
+  { key: "purple", label: "Purple", swatch: "#8b5cf6" },
+  { key: "amber", label: "Amber", swatch: "#f59e0b" },
+  { key: "pink", label: "Pink", swatch: "#ec4899" },
+  { key: "orange", label: "Orange", swatch: "#f97316" },
+  { key: "slate", label: "Slate", swatch: "#94a3b8" },
+];
 
 interface ThemeState {
   themeMode: ThemeMode;
   accentKey: AccentKey;
-  density: Density;
   setThemeMode: (m: ThemeMode) => void;
   setAccent: (a: AccentKey) => void;
-  setDensity: (d: Density) => void;
 }
 
 function load<T extends string>(key: string, fallback: T): T {
@@ -38,14 +42,17 @@ function save(key: string, value: string): void {
   }
 }
 
-function apply(mode: ThemeMode, accent: AccentKey, density: Density): void {
+function resolvedTheme(mode: ThemeMode): "light" | "dark" | "oled" {
+  if (mode !== "auto") return mode;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function apply(mode: ThemeMode, accent: AccentKey): void {
   const html = document.documentElement;
   html.dataset.theme = mode;
   html.dataset.accent = accent;
-  html.dataset.density = density;
-  // Fixed theme/accent override the meta theme-colors (web D7).
-  const isDark = mode === "dark" || mode === "oled" || (mode === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  const bg = isDark ? (mode === "oled" ? "#000000" : "#0E0F12") : "#F6F5F2";
+  const theme = resolvedTheme(mode);
+  const bg = theme === "light" ? "#ffffff" : theme === "oled" ? "#000000" : "#0a0a0a";
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
     meta.content = bg;
   }
@@ -54,31 +61,26 @@ function apply(mode: ThemeMode, accent: AccentKey, density: Density): void {
 export const useTheme = create<ThemeState>((set, get) => ({
   themeMode: load("ne0.themeMode", "auto"),
   accentKey: load("ne0.accentKey", "green"),
-  density: load("ne0.density", "comfortable"),
   setThemeMode: (m) => {
     save("ne0.themeMode", m);
     set({ themeMode: m });
-    apply(m, get().accentKey, get().density);
+    apply(m, get().accentKey);
   },
   setAccent: (a) => {
     save("ne0.accentKey", a);
     set({ accentKey: a });
-    apply(get().themeMode, a, get().density);
-  },
-  setDensity: (d) => {
-    save("ne0.density", d);
-    set({ density: d });
-    apply(get().themeMode, get().accentKey, d);
+    apply(get().themeMode, a);
   },
 }));
 
-/** Boot-time apply before first paint of app content. */
 export function initTheme(): void {
-  const { themeMode, accentKey, density } = useTheme.getState();
-  apply(themeMode, accentKey, density);
-  if (themeMode === "auto") {
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-      apply("auto", useTheme.getState().accentKey, useTheme.getState().density);
-    });
-  }
+  const { themeMode, accentKey } = useTheme.getState();
+  apply(themeMode, accentKey);
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (useTheme.getState().themeMode === "auto") {
+      apply("auto", useTheme.getState().accentKey);
+    }
+  });
 }
+
+export { resolvedTheme };

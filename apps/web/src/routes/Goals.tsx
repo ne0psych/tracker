@@ -1,15 +1,16 @@
-/**
- * S11 — Goals: Career/Health/Personal groups (mono eyebrows), GoalCard (ring
- * or "—", status tag, target date, snapped manual progress 0/25/50/75/100,
- * menu: status list / Key results / Edit), editor sheet (name, description,
- * group, progress mode Manual | Key results), KR sheet with −/+ steppers.
- */
+/** S11 — Goals: Career/Health/Personal groups, ring or manual progress, KRs. */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, EmptyState, Fab, Icon, Segmented, TextField, TopBar } from "@ne0/neo-ui";
+import { ChevronRight, Plus, Target, Trash2 } from "lucide-react";
 import { db, uuid, type Goal, type GoalGroup, type KeyResult } from "../db/db.js";
-import { Sheet } from "../components/bits.js";
+import { Page, PageHeader, Progress, Ring, EmptyState } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Field, Input, Textarea } from "../ui/input.js";
+import { Segmented } from "../ui/tabs.js";
+import { Sheet } from "../ui/sheet.js";
 
 const GROUPS: { key: GoalGroup; label: string }[] = [
   { key: "career", label: "CAREER" },
@@ -55,127 +56,157 @@ export default function Goals(): JSX.Element {
 
   async function save() {
     if (!draft || !draft.title.trim()) return;
-    if (draft.id) {
-      await db.goals.update(draft.id, { ...draft });
-    } else {
-      await db.goals.add({ ...draft, id: uuid() });
-    }
+    if (draft.id) await db.goals.update(draft.id, { ...draft });
+    else await db.goals.add({ ...draft, id: uuid() });
     setDraft(null);
     refresh();
   }
 
   return (
-    <div className="neo-screen">
-      <TopBar variant="sub" title="Goals" onBack={() => navigate("/more")} />
-      <div className="neo-content">
-        {goals.length === 0 && (
-          <EmptyState icon="bolt" title="No goals yet" body="Set a direction — career, health or personal." />
-        )}
-        {GROUPS.map((g) => {
-          const list = byGroup(g.key);
-          if (list.length === 0) return null;
-          return (
-            <section key={g.key}>
-              <h2 className="neo-mono-label" style={{ margin: "var(--sp-l) 0 var(--sp-s)" }}>{g.label}</h2>
+    <Page>
+      <PageHeader
+        title="Goals"
+        description="Direction over speed — career, health, personal."
+        actions={
+          <Button onClick={() => setDraft({ title: "", description: "", groupKey: "personal", status: "active", progressMode: "manual", manualProgress: 0 })}>
+            <Plus /> New goal
+          </Button>
+        }
+      />
+
+      {goals.length === 0 && (
+        <EmptyState icon={Target} title="No goals yet" description="Set a direction — career, health or personal." />
+      )}
+
+      {GROUPS.map((g) => {
+        const list = byGroup(g.key);
+        if (list.length === 0) return null;
+        return (
+          <section key={g.key} className="mb-6">
+            <h2 className="mb-2 text-sm font-semibold text-muted-foreground">{g.label}</h2>
+            <div className="space-y-3">
               {list.map((goal) => {
                 const frac = goal.progressMode === "manual" ? goal.manualProgress / 100 : krProgress(goal);
                 const mine = krs.filter((k) => k.goalId === goal.id);
                 return (
-                  <div key={goal.id} className="neo-card" style={{ marginBottom: "var(--sp-m)" }}>
-                    <div style={{ display: "flex", gap: "var(--sp-m)", alignItems: "center" }}>
-                      {frac !== null ? (
-                        <div style={{ position: "relative", width: 44, height: 44, flexShrink: 0 }}>
-                          <svg width={44} height={44} aria-hidden="true">
-                            <circle className="neo-ring__track" cx={22} cy={22} r={18} fill="none" strokeWidth={6} />
-                            <circle className="neo-ring__bar" cx={22} cy={22} r={18} fill="none" strokeWidth={6} strokeLinecap="round"
-                              strokeDasharray={2 * Math.PI * 18} strokeDashoffset={2 * Math.PI * 18 * (1 - frac)} />
-                          </svg>
+                  <Card key={goal.id}>
+                    <CardContent className="p-4">
+                      <div className="flex items-center gap-4">
+                        {frac !== null ? (
+                          <Ring size={44} stroke={5} progress={frac} />
+                        ) : (
+                          <span className="grid size-11 place-items-center rounded-lg bg-muted text-muted-foreground">—</span>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <h3 className="truncate font-semibold">{goal.title}</h3>
+                            <Badge variant="outline">{goal.status}</Badge>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            {goal.progressMode === "keyResults" ? `${mine.length} key results` : "manual progress"}
+                            {goal.targetDate ? ` · by ${goal.targetDate}` : ""}
+                          </p>
                         </div>
-                      ) : (
-                        <span className="neo-title" style={{ width: 44, textAlign: "center" }}>—</span>
-                      )}
-                      <div className="neo-list-row__body">
-                        <span className="neo-list-row__title">{goal.title}</span>
-                        <span className="neo-mono-body">
-                          {goal.status}{goal.targetDate ? ` · by ${goal.targetDate}` : ""}
-                        </span>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Edit ${goal.title}`}
+                          onClick={() => setDraft({
+                            id: goal.id, title: goal.title, description: goal.description, groupKey: goal.groupKey,
+                            status: goal.status, progressMode: goal.progressMode, manualProgress: goal.manualProgress,
+                            targetDate: goal.targetDate,
+                          })}
+                        >
+                          <ChevronRight />
+                        </Button>
                       </div>
-                      <button type="button" className="neo-topbar__icon-btn" style={{ width: 40, height: 40 }} aria-label={`Actions for ${goal.title}`} onClick={() => setDraft({
-                        id: goal.id, title: goal.title, description: goal.description, groupKey: goal.groupKey,
-                        status: goal.status, progressMode: goal.progressMode, manualProgress: goal.manualProgress, targetDate: goal.targetDate,
-                      })}>
-                        <Icon name="more" size={18} />
-                      </button>
-                    </div>
 
-                    {goal.progressMode === "manual" && goal.status === "active" && (
-                      <div style={{ marginTop: "var(--sp-m)" }}>
-                        <input
-                          type="range" min={0} max={100} step={25} value={goal.manualProgress}
-                          aria-label={`${goal.title} progress`}
-                          style={{ width: "100%", accentColor: "var(--accent)" }}
-                          onChange={async (e) => {
-                            const v = Number(e.target.value);
-                            await db.goals.update(goal.id, { manualProgress: v });
+                      {goal.progressMode === "manual" && goal.status === "active" && (
+                        <div className="mt-3">
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={25}
+                            value={goal.manualProgress}
+                            aria-label={`${goal.title} progress`}
+                            className="w-full accent-[var(--primary)]"
+                            onChange={async (e) => {
+                              await db.goals.update(goal.id, { manualProgress: Number(e.target.value) });
+                              refresh();
+                            }}
+                          />
+                          <div className="mt-1 flex justify-between font-mono text-[10px] text-muted-foreground">
+                            <span>0%</span><span>{goal.manualProgress}%</span><span>100%</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {goal.progressMode === "keyResults" && mine.length > 0 && (
+                        <div className="mt-3 space-y-1.5">
+                          {mine.map((k) => (
+                            <div key={k.id} className="flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2">
+                              <span className="truncate text-sm">{k.title}</span>
+                              <div className="flex shrink-0 items-center gap-2">
+                                <Button variant="outline" size="icon" className="size-6" aria-label={`Decrease ${k.title}`}
+                                  onClick={async () => { await db.keyResults.update(k.id, { currentValue: Math.max(0, k.currentValue - 1), done: k.currentValue - 1 >= k.targetValue }); refresh(); }}>
+                                  −
+                                </Button>
+                                <span className="w-16 text-center font-mono text-xs tabular-nums">{k.currentValue}/{k.targetValue} {k.unit}</span>
+                                <Button variant="outline" size="icon" className="size-6" aria-label={`Increase ${k.title}`}
+                                  onClick={async () => { await db.keyResults.update(k.id, { currentValue: k.currentValue + 1, done: k.currentValue + 1 >= k.targetValue }); refresh(); }}>
+                                  +
+                                </Button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="mt-3 flex gap-2">
+                        <Button variant="secondary" size="sm" onClick={() => setKrGoal(goal)}>Key results</Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={async () => {
+                            const next = STATUSES[(STATUSES.indexOf(goal.status) + 1) % STATUSES.length];
+                            await db.goals.update(goal.id, { status: next });
                             refresh();
                           }}
-                        />
-                        <span className="neo-mono-body">{goal.manualProgress}%</span>
+                        >
+                          Cycle status
+                        </Button>
                       </div>
-                    )}
-
-                    {goal.progressMode === "keyResults" && mine.length > 0 && (
-                      <div style={{ marginTop: "var(--sp-m)", display: "grid", gap: "var(--sp-xs)" }}>
-                        {mine.map((k) => (
-                          <div key={k.id} className="neo-list-row" style={{ cursor: "default", minHeight: 40 }}>
-                            <div className="neo-list-row__body">
-                              <span className="neo-list-row__subtitle">{k.title}</span>
-                            </div>
-                            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                              <button type="button" className="neo-chip" aria-label={`Decrease ${k.title}`} onClick={async () => { await db.keyResults.update(k.id, { currentValue: Math.max(0, k.currentValue - 1), done: k.currentValue - 1 >= k.targetValue }); refresh(); }}>−</button>
-                              <span className="neo-mono-body">{k.currentValue} / {k.targetValue} {k.unit}</span>
-                              <button type="button" className="neo-chip" aria-label={`Increase ${k.title}`} onClick={async () => { await db.keyResults.update(k.id, { currentValue: k.currentValue + 1, done: k.currentValue + 1 >= k.targetValue }); refresh(); }}>+</button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div style={{ display: "flex", gap: "var(--sp-s)", marginTop: "var(--sp-m)" }}>
-                      <Button compact variant="tonal" label="Key results" onClick={() => setKrGoal(goal)} />
-                      <Button compact variant="secondary" label="Status" onClick={async () => {
-                        const idx = STATUSES.indexOf(goal.status);
-                        const next = STATUSES[(idx + 1) % STATUSES.length];
-                        await db.goals.update(goal.id, { status: next });
-                        refresh();
-                      }} />
-                    </div>
-                  </div>
+                    </CardContent>
+                  </Card>
                 );
               })}
-            </section>
-          );
-        })}
-      </div>
-      <Fab icon="plus" label="New goal" onClick={() => setDraft({ title: "", description: "", groupKey: "personal", status: "active", progressMode: "manual", manualProgress: 0 })} />
+            </div>
+          </section>
+        );
+      })}
 
       <Sheet open={draft !== null} title={draft?.id ? "Edit goal" : "New goal"} onClose={() => setDraft(null)}>
         {draft && (
           <>
-            <TextField label="Name" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
-            <TextField label="Description" multiline value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
-            <div>
-              <span className="neo-field__label">Group</span>
-              <Segmented options={["Career", "Health", "Personal"]} value={draft.groupKey.charAt(0).toUpperCase() + draft.groupKey.slice(1)} onChange={(v) => setDraft({ ...draft, groupKey: v.toLowerCase() as GoalGroup })} />
-            </div>
-            <div>
-              <span className="neo-field__label">Progress mode</span>
+            <Field label="Name"><Input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} /></Field>
+            <Field label="Description"><Textarea value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></Field>
+            <Field label="Group">
+              <Segmented
+                options={["Career", "Health", "Personal"]}
+                value={draft.groupKey.charAt(0).toUpperCase() + draft.groupKey.slice(1)}
+                onChange={(v) => setDraft({ ...draft, groupKey: v.toLowerCase() as GoalGroup })}
+              />
+            </Field>
+            <Field label="Progress mode">
               <Segmented options={["Manual", "Key results"]} value={draft.progressMode === "manual" ? "Manual" : "Key results"} onChange={(v) => setDraft({ ...draft, progressMode: v === "Manual" ? "manual" : "keyResults" })} />
-            </div>
-            <TextField label="Target date" type="date" value={draft.targetDate ?? ""} onChange={(e) => setDraft({ ...draft, targetDate: e.target.value || undefined })} />
-            <Button label="Save" disabled={!draft.title.trim()} fullWidth onClick={save} />
+            </Field>
+            <Field label="Target date"><Input type="date" value={draft.targetDate ?? ""} onChange={(e) => setDraft({ ...draft, targetDate: e.target.value || undefined })} /></Field>
+            <Button className="w-full" disabled={!draft.title.trim()} onClick={save}>Save goal</Button>
             {draft.id && (
-              <Button variant="danger" label="Archive goal" fullWidth onClick={async () => { await db.goals.update(draft.id!, { status: "archived" }); setDraft(null); refresh(); }} />
+              <Button variant="destructive" className="w-full" onClick={async () => { await db.goals.update(draft.id!, { status: "archived" }); setDraft(null); refresh(); }}>
+                <Trash2 className="size-4" /> Archive goal
+              </Button>
             )}
           </>
         )}
@@ -185,21 +216,20 @@ export default function Goals(): JSX.Element {
         {krGoal && (
           <>
             {krs.filter((k) => k.goalId === krGoal.id).map((k) => (
-              <div key={k.id} className="neo-list-row" style={{ cursor: "default" }}>
-                <div className="neo-list-row__body">
-                  <span className="neo-list-row__title">{k.title}</span>
-                  <span className="neo-mono-body">{k.currentValue} / {k.targetValue} {k.unit}</span>
+              <div key={k.id} className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
+                <div>
+                  <p className="text-sm font-medium">{k.title}</p>
+                  <p className="font-mono text-xs text-muted-foreground">{k.currentValue} / {k.targetValue} {k.unit}</p>
                 </div>
-                <button type="button" className="neo-topbar__icon-btn" style={{ width: 40, height: 40 }} aria-label={`Delete ${k.title}`} onClick={async () => { await db.keyResults.delete(k.id); refresh(); }}>
-                  <Icon name="close" size={16} />
-                </button>
+                <Button variant="ghost" size="icon" aria-label={`Delete ${k.title}`} onClick={async () => { await db.keyResults.delete(k.id); refresh(); }}>
+                  <Trash2 />
+                </Button>
               </div>
             ))}
-            <TextField label="Key result" value={newKr.title} onChange={(e) => setNewKr({ ...newKr, title: e.target.value })} />
-            <TextField label="Target" type="number" value={String(newKr.target)} onChange={(e) => setNewKr({ ...newKr, target: Number(e.target.value) || 1 })} />
+            <Field label="Key result"><Input value={newKr.title} onChange={(e) => setNewKr({ ...newKr, title: e.target.value })} /></Field>
+            <Field label="Target"><Input type="number" value={String(newKr.target)} onChange={(e) => setNewKr({ ...newKr, target: Number(e.target.value) || 1 })} /></Field>
             <Button
-              label="Add key result"
-              fullWidth
+              className="w-full"
               disabled={!newKr.title.trim()}
               onClick={async () => {
                 await db.keyResults.add({ id: uuid(), goalId: krGoal.id, title: newKr.title.trim(), unit: "", currentValue: 0, targetValue: newKr.target, done: false });
@@ -207,10 +237,12 @@ export default function Goals(): JSX.Element {
                 setKrGoal(null);
                 refresh();
               }}
-            />
+            >
+              Add key result
+            </Button>
           </>
         )}
       </Sheet>
-    </div>
+    </Page>
   );
 }

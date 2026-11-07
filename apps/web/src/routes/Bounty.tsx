@@ -1,28 +1,43 @@
 /**
- * S28 — Bounty tracker dashboard. Stat tiles: Total · Triaged · Resolved/
- * Accepted · Duplicates · Bounties earned (sum). Toolbar: search, platform
- * chips, status chips, Fetch now, Import. List sorted by lastActivityAt with
- * platform letter tiles (no third-party logos — §5.2). FAB «+ Add report».
- * Empty state verbatim. Delete confirms; Undo preferred.
+ * S28 — Bounty dashboard: stat tiles, bounties earned, severity spread,
+ * search + filters, fetch buttons, file import, manual entry, list.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { BarChart, Button, Callout, Chip, EmptyState, Fab, Icon, SearchField, TopBar } from "@ne0/neo-ui";
+import { Bug, ChevronRight, Plus, Upload } from "lucide-react";
 import { db, type BountyPlatform, type BountyReport, type BountyStatus } from "../db/db.js";
 import { fetchPlatform, importBountyFile, PLATFORMS, upsertReports } from "../data/bounty.js";
-import { normalizeStatus, normalizeSeverity } from "@ne0/domain";
-import { Sheet } from "../components/bits.js";
+import { Page, PageHeader, EmptyState } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Field, Input } from "../ui/input.js";
+import { Callout } from "../ui/misc.js";
+import { Sheet } from "../ui/sheet.js";
+import { cn } from "../lib/utils.js";
 
 const STATUSES: BountyStatus[] = ["new", "triaged", "in_progress", "resolved", "duplicate", "informative", "not_applicable", "spam"];
-
 const SEV_COLORS: Record<string, string> = {
-  critical: "#c22c2c",
-  high: "#ea580c",
-  medium: "#9a5b00",
-  low: "#1e5fbf",
-  info: "#475569",
+  critical: "text-red-500 border-red-500/25 bg-red-500/15",
+  high: "text-orange-500 border-orange-500/25 bg-orange-500/15",
+  medium: "text-amber-500 border-amber-500/25 bg-amber-500/15",
+  low: "text-sky-500 border-sky-500/25 bg-sky-500/15",
+  info: "text-slate-400 border-slate-400/25 bg-slate-400/15",
 };
+const SEV_BARS = ["critical", "high", "medium", "low", "info"] as const;
+
+function platformLetter(p: BountyPlatform): string {
+  switch (p) {
+    case "hackerone": return "H1";
+    case "bugcrowd": return "BC";
+    case "yeswehack": return "YWH";
+    case "intigriti": return "INT";
+    case "buck4bug": return "B4B";
+    case "ghsa": return "GH";
+    default: return "C";
+  }
+}
 
 export default function Bounty(): JSX.Element {
   const navigate = useNavigate();
@@ -32,7 +47,6 @@ export default function Bounty(): JSX.Element {
   const [status, setStatus] = useState<BountyStatus | null>(null);
   const [fetching, setFetching] = useState<BountyPlatform | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [lastDeleted, setLastDeleted] = useState<BountyReport | null>(null);
   const [manual, setManual] = useState<Partial<BountyReport> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -54,29 +68,20 @@ export default function Bounty(): JSX.Element {
 
   const stats = useMemo(() => {
     const sum = new Map<string, number>();
-    let bounties = "0";
     for (const r of reports) {
       if (r.bountyAmount && r.currency) sum.set(r.currency, (sum.get(r.currency) ?? 0) + r.bountyAmount);
     }
-    const joined = [...sum.entries()].map(([c, v]) => `${v.toLocaleString()} ${c}`).join(" + ");
-    if (joined) bounties = joined;
     return {
       total: reports.length,
       triaged: reports.filter((r) => r.status === "triaged" || r.status === "in_progress").length,
       resolved: reports.filter((r) => r.status === "resolved").length,
       dupes: reports.filter((r) => r.status === "duplicate").length,
-      bounties: bounties || "0",
+      bounties: [...sum.entries()].map(([c, v]) => `${v.toLocaleString()} ${c}`).join(" + ") || "0",
     };
   }, [reports]);
 
-  const severitySpread = useMemo(() => {
-    const keys = ["critical", "high", "medium", "low", "info"] as const;
-    return keys.map((k) => reports.filter((r) => r.severity === k).length);
-  }, [reports]);
-
   async function onFile(file: File) {
-    const text = await file.text();
-    const res = await importBountyFile(text);
+    const res = await importBountyFile(await file.text());
     setNote(
       res.warnings.length > 0
         ? `Imported ${res.added} new, updated ${res.updated}. Warnings: ${res.warnings.join(" ")}`
@@ -100,198 +105,195 @@ export default function Bounty(): JSX.Element {
   }
 
   return (
-    <div className="neo-screen">
-      <TopBar
-        variant="sub"
+    <Page wide>
+      <PageHeader
         title="Bounty tracker"
-        onBack={() => navigate("/more")}
+        description="Every finding, submission and payout across platforms."
         actions={
-          <button type="button" className="neo-topbar__icon-btn" style={{ width: 40, height: 40 }} aria-label="Platform connections" onClick={() => navigate("/bounty/connections")}>
-            <Icon name="lock" size={18} />
-          </button>
+          <>
+            <Button variant="secondary" onClick={() => navigate("/bounty/connections")}>Connections</Button>
+            <Button onClick={() => setManual({ platform: "custom", reportRef: "", title: "", severity: "medium", status: "new", source: "manual" })}>
+              <Plus /> Add report
+            </Button>
+          </>
         }
       />
-      <div className="neo-content">
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "var(--sp-s)" }}>
-          <StatTile label="TOTAL" value={String(stats.total)} />
-          <StatTile label="TRIAGED" value={String(stats.triaged)} />
-          <StatTile label="RESOLVED" value={String(stats.resolved)} />
-          <StatTile label="DUPES" value={String(stats.dupes)} />
-        </div>
-        <div className="neo-card">
-          <span className="neo-mono-label">BOUNTIES EARNED</span>
-          <div className="neo-mono-body" style={{ fontSize: "var(--type-mono-value-size)" }}>{stats.bounties}</div>
-          {reports.length > 0 && (
-            <>
-              <span className="neo-mono-label" style={{ display: "block", marginTop: "var(--sp-m)" }}>SEVERITY SPREAD</span>
-              <BarChart values={severitySpread} labels={["C", "H", "M", "L", "I"]} height={64} />
-            </>
-          )}
+
+      <div className="space-y-4">
+        {/* Stats */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatBox label="Total" value={String(stats.total)} />
+          <StatBox label="Triaged" value={String(stats.triaged)} />
+          <StatBox label="Resolved" value={String(stats.resolved)} />
+          <StatBox label="Duplicates" value={String(stats.dupes)} />
         </div>
 
-        {note && <Callout kind="info">{note}</Callout>}
+        <Card className="border-primary/25">
+          <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Bounties earned</p>
+              <p className="font-mono text-2xl font-bold text-primary">{stats.bounties}</p>
+            </div>
+            <div className="flex h-12 items-end gap-1.5">
+              {SEV_BARS.map((k) => {
+                const n = reports.filter((r) => r.severity === k).length;
+                const max = Math.max(...reports.map((r) => reports.filter((x) => x.severity === r.severity).length), 1);
+                return (
+                  <div key={k} className="flex flex-col items-center gap-1">
+                    <div className={cn("w-6 rounded-t", SEV_COLORS[k]?.split(" ")[0]?.replace("text-", "bg-") ?? "bg-muted")} style={{ height: `${Math.max(3, (n / max) * 44)}px` }} title={`${k}: ${n}`} />
+                    <span className="font-mono text-[9px] uppercase text-muted-foreground">{k[0]}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
 
-        <SearchField value={query} onChange={setQuery} placeholder="Search title, asset, program" />
+        {note && <Callout tone="info">{note}</Callout>}
 
-        <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap" }}>
-          <Chip label="All platforms" selected={platform === null} onClick={() => setPlatform(null)} />
-          {PLATFORMS.map((p) => (
-            <Chip key={p.key} label={p.label} selected={platform === p.key} onClick={() => setPlatform(platform === p.key ? null : p.key)} />
-          ))}
-        </div>
-        <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap" }}>
-          <Chip label="All statuses" selected={status === null} onClick={() => setStatus(null)} />
-          {STATUSES.map((s) => (
-            <Chip key={s} label={s.replace("_", " ")} selected={status === s} onClick={() => setStatus(status === s ? null : s)} />
-          ))}
-        </div>
-
-        <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap" }}>
-          {PLATFORMS.filter((p) => p.key !== "buck4bug").map((p) => (
-            <Button
-              key={p.key}
-              compact
-              variant="secondary"
-              icon="download"
-              label={fetching === p.key ? "Fetching…" : `Fetch ${p.label.split(" ")[0]}`}
-              disabled={fetching !== null}
-              onClick={() => doFetch(p.key)}
-            />
-          ))}
-          <Button compact variant="tonal" icon="upload" label="Import file" onClick={() => fileRef.current?.click()} />
-          <input ref={fileRef} type="file" accept=".json,.md,.txt,.csv" hidden onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
-        </div>
-
-        {filtered.length === 0 ? (
-          <EmptyState
-            icon="bug"
-            title="No findings yet"
-            body="Import a report file, connect a platform, or add one manually."
-          />
-        ) : (
-          <div className="neo-card" style={{ padding: 0 }}>
-            {filtered.map((r) => (
-              <button key={r.id} type="button" className="neo-list-row" style={{ width: "100%" }} onClick={() => navigate(`/bounty/${r.id}`)}>
-                <span className="neo-list-row__tile" style={{ fontFamily: "var(--font-mono)", fontWeight: 700 }}>
-                  {platformLetter(r.platform)}
-                </span>
-                <div className="neo-list-row__body">
-                  <span className="neo-list-row__title">{r.title}</span>
-                  <span className="neo-list-row__subtitle neo-list-row__subtitle--mono">
-                    {r.severity} · {r.status.replace("_", " ")}
-                    {r.bountyAmount ? ` · ${r.bountyAmount.toLocaleString()} ${r.currency ?? ""}` : ""}
-                  </span>
-                </div>
-                <span style={{ width: 10, height: 10, borderRadius: 3, background: SEV_COLORS[r.severity] ?? "#475569" }} aria-hidden="true" />
-                <Icon name="chevron-right" size={18} />
-              </button>
+        {/* Toolbar */}
+        <div className="space-y-2">
+          <Input type="search" placeholder="Search title, asset, program…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search findings" />
+          <div className="flex flex-wrap gap-1.5">
+            <FilterChip label="All platforms" active={platform === null} onClick={() => setPlatform(null)} />
+            {PLATFORMS.map((p) => (
+              <FilterChip key={p.key} label={p.label} active={platform === p.key} onClick={() => setPlatform(platform === p.key ? null : p.key)} />
             ))}
           </div>
+          <div className="flex flex-wrap gap-1.5">
+            <FilterChip label="All statuses" active={status === null} onClick={() => setStatus(null)} />
+            {STATUSES.map((s) => (
+              <FilterChip key={s} label={s.replace("_", " ")} active={status === s} onClick={() => setStatus(status === s ? null : s)} />
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {PLATFORMS.filter((p) => p.key !== "buck4bug").map((p) => (
+              <Button key={p.key} variant="outline" size="sm" disabled={fetching !== null} onClick={() => doFetch(p.key)}>
+                {fetching === p.key ? "Fetching…" : `Fetch ${p.label.split(" ")[0]}`}
+              </Button>
+            ))}
+            <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()}>
+              <Upload /> Import file
+            </Button>
+            <input ref={fileRef} type="file" accept=".json,.md,.txt,.csv" hidden onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+          </div>
+        </div>
+
+        {/* List */}
+        {filtered.length === 0 ? (
+          <EmptyState icon={Bug} title="No findings yet" description="Import a report file, connect a platform, or add one manually." />
+        ) : (
+          <Card>
+            <CardContent className="p-2">
+              <div className="divide-y divide-border">
+                {filtered.map((r) => (
+                  <button key={r.id} type="button" className="flex w-full items-center gap-3 px-2 py-3 text-left transition-colors hover:bg-accent/50" onClick={() => navigate(`/bounty/${r.id}`)}>
+                    <span className="w-9 shrink-0 rounded-md bg-muted py-1.5 text-center font-mono text-[10px] font-bold">{platformLetter(r.platform)}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{r.title}</p>
+                      <p className="truncate font-mono text-xs text-muted-foreground">
+                        {r.severity} · {r.status.replace("_", " ")}{r.bountyAmount ? ` · ${r.bountyAmount.toLocaleString()} ${r.currency ?? ""}` : ""}
+                      </p>
+                    </div>
+                    <Badge variant="outline" className={cn("shrink-0 border", SEV_COLORS[r.severity])}>{r.severity}</Badge>
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                  </button>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
         )}
       </div>
 
-      <Fab icon="plus" label="Add report" onClick={() => setManual({ platform: "custom", reportRef: "", title: "", severity: "medium", status: "new", source: "manual" })} />
-
+      {/* Manual entry */}
       <Sheet open={manual !== null} title="Add report" onClose={() => setManual(null)}>
         {manual && (
           <>
-            <div>
-              <span className="neo-field__label">Platform</span>
-              <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap", marginTop: "var(--sp-xs)" }}>
+            <Field label="Platform">
+              <div className="flex flex-wrap gap-1.5">
                 {PLATFORMS.map((p) => (
-                  <Chip key={p.key} label={p.label} selected={manual.platform === p.key} onClick={() => setManual({ ...manual, platform: p.key })} />
+                  <FilterChip key={p.key} label={p.label} active={manual.platform === p.key} onClick={() => setManual({ ...manual, platform: p.key })} />
                 ))}
               </div>
+            </Field>
+            <Field label="Report ref (platform-native id)"><Input value={manual.reportRef ?? ""} onChange={(e) => setManual({ ...manual, reportRef: e.target.value })} /></Field>
+            <Field label="Title"><Input value={manual.title ?? ""} onChange={(e) => setManual({ ...manual, title: e.target.value })} /></Field>
+            <Field label="URL"><Input value={manual.url ?? ""} onChange={(e) => setManual({ ...manual, url: e.target.value || undefined })} /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Bounty"><Input type="number" value={manual.bountyAmount ?? ""} onChange={(e) => setManual({ ...manual, bountyAmount: e.target.value ? Number(e.target.value) : undefined })} /></Field>
+              <Field label="Currency"><Input value={manual.currency ?? ""} onChange={(e) => setManual({ ...manual, currency: e.target.value || undefined })} /></Field>
             </div>
-            <input className="neo-field__input" placeholder="Report ref (platform-native id)" aria-label="Report ref" value={manual.reportRef ?? ""} onChange={(e) => setManual({ ...manual, reportRef: e.target.value })} />
-            <input className="neo-field__input" placeholder="Title" aria-label="Title" value={manual.title ?? ""} onChange={(e) => setManual({ ...manual, title: e.target.value })} />
-            <input className="neo-field__input" placeholder="URL" aria-label="URL" value={manual.url ?? ""} onChange={(e) => setManual({ ...manual, url: e.target.value || undefined })} />
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
-              <input className="neo-field__input" type="number" placeholder="Bounty" aria-label="Bounty amount" value={manual.bountyAmount ?? ""} onChange={(e) => setManual({ ...manual, bountyAmount: e.target.value ? Number(e.target.value) : undefined })} />
-              <input className="neo-field__input" placeholder="Currency" aria-label="Currency" value={manual.currency ?? ""} onChange={(e) => setManual({ ...manual, currency: e.target.value || undefined })} />
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Program"><Input value={manual.program ?? ""} onChange={(e) => setManual({ ...manual, program: e.target.value || undefined })} /></Field>
+              <Field label="Asset"><Input value={manual.asset ?? ""} onChange={(e) => setManual({ ...manual, asset: e.target.value || undefined })} /></Field>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
-              <input className="neo-field__input" placeholder="Program" aria-label="Program" value={manual.program ?? ""} onChange={(e) => setManual({ ...manual, program: e.target.value || undefined })} />
-              <input className="neo-field__input" placeholder="Asset" aria-label="Asset" value={manual.asset ?? ""} onChange={(e) => setManual({ ...manual, asset: e.target.value || undefined })} />
-            </div>
-            <div>
-              <span className="neo-field__label">Severity</span>
-              <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap", marginTop: "var(--sp-xs)" }}>
-                {(["critical", "high", "medium", "low", "info"] as const).map((s) => (
-                  <Chip key={s} label={s} selected={manual.severity === s} onClick={() => setManual({ ...manual, severity: s })} />
+            <Field label="Severity">
+              <div className="flex flex-wrap gap-1.5">
+                {SEV_BARS.map((s) => (
+                  <FilterChip key={s} label={s} active={manual.severity === s} onClick={() => setManual({ ...manual, severity: s })} />
                 ))}
               </div>
-            </div>
-            <div>
-              <span className="neo-field__label">Status</span>
-              <div style={{ display: "flex", gap: "var(--sp-s)", flexWrap: "wrap", marginTop: "var(--sp-xs)" }}>
+            </Field>
+            <Field label="Status">
+              <div className="flex flex-wrap gap-1.5">
                 {STATUSES.map((s) => (
-                  <Chip key={s} label={s.replace("_", " ")} selected={manual.status === s} onClick={() => setManual({ ...manual, status: s })} />
+                  <FilterChip key={s} label={s.replace("_", " ")} active={manual.status === s} onClick={() => setManual({ ...manual, status: s })} />
                 ))}
               </div>
-            </div>
-            <Button label="Save report" fullWidth disabled={!manual.reportRef?.trim() || !manual.title?.trim()} onClick={async () => {
-              await upsertReports([{
-                platform: manual.platform ?? "custom",
-                reportRef: manual.reportRef!.trim(),
-                title: manual.title!.trim(),
-                url: manual.url,
-                severity: manual.severity ?? "medium",
-                status: manual.status ?? "new",
-                bountyAmount: manual.bountyAmount,
-                currency: manual.currency,
-                program: manual.program,
-                asset: manual.asset,
-                notesMd: manual.notesMd,
-                source: "manual",
-                lastActivityAt: new Date().toISOString(),
-              }]);
-              setManual(null);
-              refresh();
-            }} />
+            </Field>
+            <Button
+              className="w-full"
+              disabled={!manual.reportRef?.trim() || !manual.title?.trim()}
+              onClick={async () => {
+                await upsertReports([{
+                  platform: manual.platform ?? "custom",
+                  reportRef: manual.reportRef!.trim(),
+                  title: manual.title!.trim(),
+                  url: manual.url,
+                  severity: manual.severity ?? "medium",
+                  status: manual.status ?? "new",
+                  bountyAmount: manual.bountyAmount,
+                  currency: manual.currency,
+                  program: manual.program,
+                  asset: manual.asset,
+                  notesMd: manual.notesMd,
+                  source: "manual",
+                  lastActivityAt: new Date().toISOString(),
+                }]);
+                setManual(null);
+                refresh();
+              }}
+            >
+              Save report
+            </Button>
           </>
         )}
       </Sheet>
-
-      {lastDeleted && (
-        <div className="neo-snackbar" role="status">
-          <div style={{ display: "flex", justifyContent: "space-between", gap: "var(--sp-m)", alignItems: "center" }}>
-            <span>Deleted “{lastDeleted.title.slice(0, 24)}…”</span>
-            <button type="button" style={{ background: "none", border: 0, color: "inherit", fontWeight: 700, cursor: "pointer" }}
-              onClick={async () => {
-                const { uuid } = await import("../db/db.js");
-                await db.bountyReports.add({ ...lastDeleted, id: uuid() });
-                setLastDeleted(null);
-                refresh();
-              }}>
-              Undo
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+    </Page>
   );
 }
 
-export function platformLetter(p: BountyPlatform): string {
-  switch (p) {
-    case "hackerone": return "H1";
-    case "bugcrowd": return "BC";
-    case "yeswehack": return "YWH";
-    case "intigriti": return "INT";
-    case "buck4bug": return "B4B";
-    case "ghsa": return "GH";
-    default: return "C";
-  }
-}
-
-export function StatTile({ label, value }: { label: string; value: string }): JSX.Element {
+function StatBox({ label, value }: { label: string; value: string }): JSX.Element {
   return (
-    <div style={{ background: "var(--surface)", border: "1px solid var(--outline)", borderRadius: "var(--radius-md)", padding: "var(--sp-m)", textAlign: "center" }}>
-      <span className="neo-mono-label">{label}</span>
-      <div className="neo-mono-body" style={{ fontSize: "var(--type-mono-value-size)" }}>{value}</div>
+    <div className="rounded-xl border border-border bg-card p-4">
+      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="mt-1.5 text-2xl font-bold tabular-nums">{value}</p>
     </div>
   );
 }
 
-export { normalizeSeverity, normalizeStatus, upsertReports };
+function FilterChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }): JSX.Element {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+        active ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {label}
+    </button>
+  );
+}

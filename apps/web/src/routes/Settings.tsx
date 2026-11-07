@@ -1,28 +1,34 @@
 /**
- * S26 — Settings. All changes apply instantly. Sections: Theme (2×2 tiles with
- * preview swatches), Accent (7 swatches, wrap never clip), Week starts on,
- * Density, Dashboard widgets (12 rows: reorder + switch, restore defaults),
- * Security (App lock — gate arrives with Phase 5), Streak link, Auto-backup
- * (FSA folder, keeps last 7), Data (Reset progress + Delete all data,
- * both confirmed), About link.
+ * S26 — Settings: theme, accent, dashboard widgets, security (app lock),
+ * vault & sync, streak link, auto-backup, data reset/wipe, about link.
  */
 
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, Callout, SwitchRow, TopBar } from "@ne0/neo-ui";
-import { ACCENTS, useTheme, type AccentKey, type Density, type ThemeMode } from "../state/theme.js";
+import { Check } from "lucide-react";
+import { ACCENTS, useTheme, type AccentKey, type ThemeMode } from "../state/theme.js";
 import { useDashboard, widgetLabel } from "../state/dashboard.js";
 import { exportBackup, triggerDownload } from "../data/backup.js";
 import { db } from "../db/db.js";
-import { useVault } from "../state/vault.js";
 import { disableSync, enableSync, isSyncEnabled, manifest, pull, push } from "../data/sync.js";
-import { Sheet } from "../components/bits.js";
+import { useVault } from "../state/vault.js";
+import { Page, PageHeader } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Input } from "../ui/input.js";
+import { SettingRow, Switch } from "../ui/switch.js";
+import { Segmented } from "../ui/tabs.js";
+import { Sheet } from "../ui/sheet.js";
+import { Callout } from "../ui/misc.js";
+import { testPlatformAuth } from "./Lock.js";
+import { cn } from "../lib/utils.js";
 
-const THEMES: { key: ThemeMode; label: string; bg: string; fg: string }[] = [
-  { key: "auto", label: "Match system", bg: "linear-gradient(90deg,#F6F5F2 50%,#0E0F12 50%)", fg: "#767A83" },
-  { key: "light", label: "Light", bg: "#F6F5F2", fg: "#1A1B1E" },
-  { key: "dark", label: "Dark", bg: "#0E0F12", fg: "#E8E9EB" },
-  { key: "oled", label: "OLED black", bg: "#000000", fg: "#E8E9EB" },
+const THEMES: { key: ThemeMode; label: string; preview: string }[] = [
+  { key: "auto", label: "System", preview: "linear-gradient(90deg,#ffffff 50%,#0a0a0a 50%)" },
+  { key: "light", label: "Light", preview: "#ffffff" },
+  { key: "dark", label: "Dark", preview: "#0a0a0a" },
+  { key: "oled", label: "OLED black", preview: "#000000" },
 ];
 
 interface FsaDirHandle {
@@ -38,225 +44,208 @@ export default function Settings(): JSX.Element {
   const navigate = useNavigate();
   const theme = useTheme();
   const dash = useDashboard();
+  const vault = useVault();
   const [appLock, setAppLock] = useState(false);
-  const [weekStart, setWeekStart] = useState<number>(1);
+  const [weekStart, setWeekStart] = useState(1);
   const [confirm, setConfirm] = useState<"reset" | "wipe" | null>(null);
   const [backupDir, setBackupDir] = useState<FsaDirHandle | null>(null);
   const [backupLast, setBackupLast] = useState<string | null>(null);
-  const dirRef = useRef<FsaDirHandle | null>(null);
 
   useEffect(() => {
     db.meta.get("appLock").then((row) => setAppLock(row?.value === "1"));
-    db.meta.get("backupTree").then((row) => {
-      if (row) setBackupDir(JSON.parse(row.value) as FsaDirHandle);
-    });
+    db.meta.get("backupTree").then((row) => { if (row) setBackupDir(JSON.parse(row.value) as FsaDirHandle); });
     db.meta.get("backupLast").then((row) => setBackupLast(row?.value ?? null));
     db.settings.get("weekStart").then((row) => setWeekStart(row ? Number(row.value) : 1));
   }, []);
 
-  async function writeDailyBackup(dir: FsaDirHandle): Promise<void> {
+  const writeDailyBackup = useCallback(async (dir: FsaDirHandle) => {
     const dto = await exportBackup();
-    const name = `ne0-auto-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    const fh = await dir.getFileHandle(name, { create: true });
+    const fh = await dir.getFileHandle(`ne0-auto-backup-${new Date().toISOString().slice(0, 10)}.json`, { create: true });
     const w = await fh.createWritable();
     await w.write(JSON.stringify(dto, null, 2));
     await w.close();
-    // Keep the last 7.
     if (dir.values) {
       const names: string[] = [];
       for await (const entry of dir.values()) names.push(entry.name);
       const backups = names.filter((n) => n.startsWith("ne0-auto-backup-")).sort();
-      for (const old of backups.slice(0, Math.max(0, backups.length - 7))) {
-        await dir.removeEntry?.(old);
-      }
+      for (const old of backups.slice(0, Math.max(0, backups.length - 7))) await dir.removeEntry?.(old);
     }
-    const now = new Date().toISOString();
-    await db.meta.put({ key: "backupLast", value: now });
-    setBackupLast(now);
-  }
-
-  const autoBackupRow = useCallback(async () => {
-    const w = window as unknown as { showDirectoryPicker?: () => Promise<FsaDirHandle> };
-    if (!w.showDirectoryPicker) {
-      alert("Your browser doesn't support folder access (File System Access API). Use Export backup instead.");
-      return;
-    }
-    const dir = await w.showDirectoryPicker();
-    dirRef.current = dir;
-    setBackupDir(dir);
-    await db.meta.put({ key: "backupTree", value: JSON.stringify({ name: dir.name }) });
-    await writeDailyBackup(dir);
+    await db.meta.put({ key: "backupLast", value: new Date().toISOString() });
+    setBackupLast(new Date().toISOString());
   }, []);
 
   return (
-    <div className="neo-screen">
-      <TopBar variant="sub" title="Settings" onBack={() => navigate("/more")} />
-      <div className="neo-content">
-        <section className="neo-card">
-          <h2 className="neo-mono-label" style={{ marginTop: 0 }}>THEME</h2>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
-            {THEMES.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                aria-pressed={theme.themeMode === t.key}
-                onClick={() => theme.setThemeMode(t.key)}
-                style={{
-                  height: 56, borderRadius: "var(--radius-md)", border: theme.themeMode === t.key ? "2px solid var(--accent)" : "1px solid var(--outline)",
-                  background: t.bg, color: t.fg, fontWeight: 700, cursor: "pointer", position: "relative",
-                }}
-              >
-                {t.label}
-                {theme.themeMode === t.key && <span style={{ position: "absolute", top: 4, insetInlineEnd: 8 }}>✓</span>}
-              </button>
-            ))}
-          </div>
-        </section>
+    <Page>
+      <PageHeader title="Settings" description="All changes apply instantly." />
 
-        <section className="neo-card">
-          <h2 className="neo-mono-label" style={{ marginTop: 0 }}>ACCENT</h2>
-          <div style={{ display: "flex", gap: "var(--sp-m)", flexWrap: "wrap" }}>
-            {ACCENTS.map((a: AccentKey) => (
-              <button
-                key={a}
-                type="button"
-                aria-pressed={theme.accentKey === a}
-                aria-label={`Accent ${a}`}
-                onClick={() => theme.setAccent(a)}
-                style={{
-                  display: "grid", justifyItems: "center", gap: 4, background: "none", border: 0, cursor: "pointer",
-                }}
-              >
-                <span style={{
-                  width: 40, height: 40, borderRadius: "50%", background: "var(--accent)",
-                  border: theme.accentKey === a ? "3px solid var(--text)" : "1px solid var(--outline)",
-                  display: "grid", placeItems: "center", color: "var(--on-accent)",
-                }}>
-                  {theme.accentKey === a ? "✓" : ""}
-                </span>
-                <span className="neo-mono-label" style={{ textTransform: "capitalize" }}>{a}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section className="neo-card">
-          <h2 className="neo-mono-label" style={{ marginTop: 0 }}>WEEK STARTS ON</h2>
-          <div style={{ display: "flex", gap: "var(--sp-s)" }}>
-            {["Monday", "Sunday"].map((d, i) => (
-              <button key={d} type="button" className={`neo-chip ${weekStart === i + 1 ? "neo-chip--selected" : ""}`} aria-pressed={weekStart === i + 1}
-                onClick={async () => { setWeekStart(i + 1); await db.settings.put({ key: "weekStart", value: String(i + 1) }); }}>
-                {d}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section className="neo-card">
-          <h2 className="neo-mono-label" style={{ marginTop: 0 }}>DENSITY</h2>
-          <div style={{ display: "flex", gap: "var(--sp-s)" }}>
-            {(["comfortable", "compact"] as Density[]).map((d) => (
-              <button key={d} type="button" className={`neo-chip ${theme.density === d ? "neo-chip--selected" : ""}`} aria-pressed={theme.density === d} onClick={() => theme.setDensity(d)}>
-                {d === "compact" ? "Compact" : "Comfortable"}
-              </button>
-            ))}
-          </div>
-          <p className="neo-list-row__subtitle" style={{ marginBottom: 0 }}>
-            Tighter rows (−2px) and gaps (×0.8); hit areas stay 48px.
-          </p>
-        </section>
-
-        <section className="neo-card">
-          <h2 className="neo-mono-label" style={{ marginTop: 0 }}>DASHBOARD WIDGETS</h2>
-          <p className="neo-list-row__subtitle">Hide, show and reorder — persisted instantly.</p>
-          {dash.order.map((k, i) => (
-            <div key={k} className="neo-list-row" style={{ cursor: "default" }}>
-              <span style={{ cursor: "grab", color: "var(--text-tertiary)" }} aria-hidden="true">⠿</span>
-              <div className="neo-list-row__body">
-                <span className="neo-list-row__title">{widgetLabel(k)}</span>
+      <div className="space-y-4">
+        {/* Theme */}
+        <Card>
+          <CardContent className="grid gap-4 p-5">
+            <div>
+              <p className="mb-2 text-sm font-semibold">Theme</p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {THEMES.map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    aria-pressed={theme.themeMode === t.key}
+                    onClick={() => theme.setThemeMode(t.key)}
+                    className={cn(
+                      "flex h-16 flex-col items-center justify-center gap-1 rounded-xl border text-xs font-medium transition-colors",
+                      theme.themeMode === t.key ? "border-primary" : "border-border hover:border-primary/40",
+                    )}
+                    style={{ background: t.preview, color: t.key === "light" ? "#0a0a0a" : "#fafafa" }}
+                  >
+                    {theme.themeMode === t.key ? <Check className="size-3.5" /> : null}
+                    {t.label}
+                  </button>
+                ))}
               </div>
-              <button type="button" className="neo-topbar__icon-btn" style={{ width: 40, height: 40 }} aria-label={`Move ${widgetLabel(k)} up`} disabled={i === 0} onClick={() => dash.move(k, -1)}>↑</button>
-              <button type="button" className="neo-topbar__icon-btn" style={{ width: 40, height: 40 }} aria-label={`Move ${widgetLabel(k)} down`} disabled={i === dash.order.length - 1} onClick={() => dash.move(k, 1)}>↓</button>
-              <button type="button" role="switch" aria-checked={!dash.hidden.includes(k)} aria-label={`Show ${widgetLabel(k)}`}
-                className={`neo-switch ${!dash.hidden.includes(k) ? "neo-switch--on" : ""}`}
-                onClick={() => dash.toggle(k)}>
-                <span className="neo-switch__thumb" />
-              </button>
             </div>
-          ))}
-          <div style={{ display: "flex", gap: "var(--sp-m)", marginTop: "var(--sp-m)" }}>
-            <Button variant="secondary" compact label="Restore default layout" onClick={dash.restoreDefaults} />
-          </div>
-        </section>
+            <div>
+              <p className="mb-2 text-sm font-semibold">Accent</p>
+              <div className="flex flex-wrap gap-2">
+                {ACCENTS.map((a) => (
+                  <button
+                    key={a.key}
+                    type="button"
+                    aria-label={`Accent ${a.label}`}
+                    aria-pressed={theme.accentKey === a.key}
+                    onClick={() => theme.setAccent(a.key)}
+                    className={cn(
+                      "flex flex-col items-center gap-1 rounded-lg border-0 bg-transparent",
+                      theme.accentKey === a.key && "text-foreground",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "grid size-9 place-items-center rounded-full text-[10px] font-bold transition-transform",
+                        theme.accentKey === a.key ? "scale-110 ring-2 ring-foreground ring-offset-2 ring-offset-background" : "",
+                      )}
+                      style={{ background: a.swatch, color: "#0f1a00" }}
+                    >
+                      {theme.accentKey === a.key ? "✓" : ""}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">{a.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
 
-        <section className="neo-card">
-          <h2 className="neo-mono-label" style={{ marginTop: 0 }}>SECURITY</h2>
-          <SwitchRow
-            title="App lock"
-            helper={appLock ? "Lock screen active — unlock with this device's screen lock." : "Require unlock when returning to the app (uses WebAuthn platform auth)."}
-            checked={appLock}
-            onChange={async (v) => {
-              if (v) {
-                const { testPlatformAuth } = await import("../routes/Lock.js");
-                const ok = await testPlatformAuth();
-                if (!ok) {
-                  alert("This device doesn't have a screen lock set up (or WebAuthn is unavailable). App lock can't be enabled.");
-                  return;
-                }
-              }
-              setAppLock(v);
-              await db.meta.put({ key: "appLock", value: v ? "1" : "0" });
-            }}
-          />
-        </section>
+        {/* General */}
+        <Card>
+          <CardContent className="p-2">
+            <SettingRow title="Week starts on" description="Affects the weekly review label.">
+              <Segmented options={["Monday", "Sunday"]} value={weekStart === 1 ? "Monday" : "Sunday"} onChange={async (v) => {
+                setWeekStart(v === "Monday" ? 1 : 2);
+                await db.settings.put({ key: "weekStart", value: v === "Monday" ? "1" : "2" });
+              }} />
+            </SettingRow>
+          </CardContent>
+        </Card>
+
+        {/* Dashboard widgets */}
+        <Card>
+          <CardContent className="p-2">
+            <div className="px-3 py-3">
+              <p className="text-sm font-semibold">Dashboard widgets</p>
+              <p className="text-xs text-muted-foreground">Hide, show and reorder — persisted instantly.</p>
+            </div>
+            <div className="divide-y divide-border">
+              {dash.order.map((k, i) => (
+                <div key={k} className="flex items-center gap-2 px-3 py-2">
+                  <span className="cursor-grab text-muted-foreground" aria-hidden="true">⠿</span>
+                  <span className="flex-1 truncate text-sm font-medium">{widgetLabel(k)}</span>
+                  <Button variant="ghost" size="icon" className="size-7" aria-label={`Move ${widgetLabel(k)} up`} disabled={i === 0} onClick={() => dash.move(k, -1)}>↑</Button>
+                  <Button variant="ghost" size="icon" className="size-7" aria-label={`Move ${widgetLabel(k)} down`} disabled={i === dash.order.length - 1} onClick={() => dash.move(k, 1)}>↓</Button>
+                  <Switch checked={!dash.hidden.includes(k)} aria-label={`Show ${widgetLabel(k)}`} onCheckedChange={() => dash.toggle(k)} />
+                </div>
+              ))}
+            </div>
+            <div className="p-2">
+              <Button variant="ghost" size="sm" onClick={dash.restoreDefaults}>Restore default layout</Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Security */}
+        <Card>
+          <CardContent className="p-2">
+            <SettingRow
+              title="App lock"
+              description={appLock ? "Lock screen active — unlock with this device's screen lock." : "Require unlock when returning to the app (WebAuthn platform auth)."}
+            >
+              <Switch
+                checked={appLock}
+                aria-label="App lock"
+                onCheckedChange={async (v) => {
+                  if (v) {
+                    const ok = await testPlatformAuth();
+                    if (!ok) {
+                      alert("This device doesn't have a screen lock set up (or WebAuthn is unavailable). App lock can't be enabled.");
+                      return;
+                    }
+                  }
+                  setAppLock(v);
+                  await db.meta.put({ key: "appLock", value: v ? "1" : "0" });
+                }}
+              />
+            </SettingRow>
+          </CardContent>
+        </Card>
 
         <VaultSyncSection />
 
-        <section className="neo-card">
-          <h2 className="neo-mono-label" style={{ marginTop: 0 }}>STREAK</h2>
-          <Button variant="secondary" label="Streak settings ›" fullWidth onClick={() => navigate("/streak")} />
-        </section>
+        {/* Streak */}
+        <Card>
+          <CardContent className="p-2">
+            <SettingRow title="Streak" description="Goal, rest days, freezes, day start." onClick={() => navigate("/streak")} />
+          </CardContent>
+        </Card>
 
-        <section className="neo-card">
-          <h2 className="neo-mono-label" style={{ marginTop: 0 }}>AUTO-BACKUP</h2>
-          <p className="neo-list-row__subtitle">Daily JSON snapshot into a folder you choose. Keeps the last 7.</p>
-          <button type="button" className="neo-list-row" style={{ width: "100%" }} onClick={autoBackupRow}>
-            <span className="neo-list-row__tile">📁</span>
-            <div className="neo-list-row__body">
-              <span className="neo-list-row__title">{backupDir ? backupDir.name : "Choose a backup folder"}</span>
-              <span className="neo-list-row__subtitle">{backupLast ? `Last backup ${new Date(backupLast).toLocaleString()}` : "Not backed up yet"}</span>
-            </div>
-          </button>
-          {backupDir && (
-            <Button variant="secondary" compact label="Back up now" onClick={async () => {
-              const w = window as unknown as { showDirectoryPicker?: () => Promise<FsaDirHandle> };
-              if (w.showDirectoryPicker) {
+        {/* Auto-backup */}
+        <Card>
+          <CardContent className="p-2">
+            <SettingRow
+              title={backupDir ? backupDir.name : "Auto-backup folder"}
+              description={backupLast ? `Last backup ${new Date(backupLast).toLocaleString()} · keeps the last 7` : "Daily JSON snapshot into a folder you choose. Keeps the last 7."}
+              onClick={async () => {
+                const w = window as unknown as { showDirectoryPicker?: () => Promise<FsaDirHandle> };
+                if (!w.showDirectoryPicker) {
+                  alert("Your browser doesn't support folder access (File System Access API). Use Export backup instead.");
+                  return;
+                }
                 const dir = await w.showDirectoryPicker();
+                setBackupDir(dir);
+                await db.meta.put({ key: "backupTree", value: JSON.stringify({ name: dir.name }) });
                 await writeDailyBackup(dir);
-              }
-            }} />
-          )}
-        </section>
+              }}
+            />
+          </CardContent>
+        </Card>
 
-        <section className="neo-card">
-          <h2 className="neo-mono-label" style={{ marginTop: 0 }}>DATA</h2>
-          <p className="neo-list-row__subtitle">Reset progress keeps the plan structure; wipe starts over.</p>
-          <Button variant="secondary" label="Reset progress" fullWidth onClick={() => setConfirm("reset")} />
-          <Button variant="danger" label="Delete all data" fullWidth onClick={() => setConfirm("wipe")} />
-        </section>
-
-        <section className="neo-card">
-          <h2 className="neo-mono-label" style={{ marginTop: 0 }}>ABOUT</h2>
-          <p className="neo-mono-body" style={{ margin: 0 }}>Ne0 1.0.0 · package app.ne0</p>
-          <Button variant="secondary" compact label="About and privacy ›" onClick={() => navigate("/about")} />
-        </section>
+        {/* Data */}
+        <Card>
+          <CardContent className="grid gap-3 p-4">
+            <p className="text-sm font-semibold">Data</p>
+            <p className="text-xs text-muted-foreground">Reset progress keeps the plan structure; wipe starts over.</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Button variant="secondary" onClick={() => setConfirm("reset")}>Reset progress</Button>
+              <Button variant="destructive" onClick={() => setConfirm("wipe")}>Delete all data</Button>
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => navigate("/about")}>About and privacy ›</Button>
+          </CardContent>
+        </Card>
       </div>
 
       <Sheet open={confirm !== null} title={confirm === "reset" ? "Reset progress?" : "Delete all data?"} onClose={() => setConfirm(null)}>
         {confirm === "reset" && (
           <>
-            <Callout kind="warning">Keeps plans and habits; clears habit logs, task completions, focus sessions, journal and streak history. A safety snapshot is downloaded first.</Callout>
-            <Button label="Download snapshot & reset" fullWidth onClick={async () => {
+            <Callout tone="warning">Keeps plans and habits; clears habit logs, task completions, focus sessions, journal and streak history. A safety snapshot is downloaded first.</Callout>
+            <Button className="w-full" onClick={async () => {
               const safety = await exportBackup();
               triggerDownload("ne0-safety.json", new Blob([JSON.stringify(safety)], { type: "application/json" }));
               await db.transaction("rw", [db.habitLogs, db.focusSessions, db.journalEntries, db.streakDays], async () => {
@@ -266,42 +255,36 @@ export default function Settings(): JSX.Element {
                 await db.streakDays.clear();
               });
               setConfirm(null);
-            }} />
-            <Button variant="secondary" label="Cancel" fullWidth onClick={() => setConfirm(null)} />
+            }}>
+              Download snapshot & reset
+            </Button>
+            <Button variant="secondary" className="w-full" onClick={() => setConfirm(null)}>Cancel</Button>
           </>
         )}
         {confirm === "wipe" && (
           <>
-            <Callout kind="danger">Everything is deleted and the app returns to onboarding. Download a backup first if in doubt.</Callout>
-            <Button variant="danger" label="Delete everything" fullWidth onClick={async () => {
+            <Callout tone="destructive">Everything is deleted and the app returns to onboarding. Download a backup first if in doubt.</Callout>
+            <Button variant="destructive" className="w-full" onClick={async () => {
               const safety = await exportBackup();
               triggerDownload("ne0-final-backup.json", new Blob([JSON.stringify(safety)], { type: "application/json" }));
               for (const t of db.tables) await t.clear();
               localStorage.clear();
               window.location.href = "/onboarding";
-            }} />
-            <Button variant="secondary" label="Cancel" fullWidth onClick={() => setConfirm(null)} />
+            }}>
+              Delete everything
+            </Button>
+            <Button variant="secondary" className="w-full" onClick={() => setConfirm(null)}>Cancel</Button>
           </>
         )}
       </Sheet>
-    </div>
+    </Page>
   );
 }
-
-function useWeekStart(): number | null {
-  const [v, setV] = useState<number | null>(null);
-  useEffect(() => {
-    db.settings.get("weekStart").then((row) => setV(row ? Number(row.value) : null));
-  }, []);
-  return v;
-}
-void useWeekStart;
 
 /** Vault (§8.1) + optional E2EE sync (§8.3). Server stores ciphertext only. */
 function VaultSyncSection(): JSX.Element {
   const vault = useVault();
   const [pass, setPass] = useState("");
-  const [confirmPass, setConfirmPass] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [syncOn, setSyncOn] = useState(false);
   const [devices, setDevices] = useState<{ device_id: string; updated_at: number; size: number }[]>([]);
@@ -323,94 +306,86 @@ function VaultSyncSection(): JSX.Element {
   }, [vault, refreshSync]);
 
   return (
-    <section className="neo-card" style={{ display: "grid", gap: "var(--sp-m)" }}>
-      <h2 className="neo-mono-label" style={{ margin: 0 }}>VAULT & SYNC</h2>
-      {!vault.hasBlob ? (
-        <>
-          <p className="neo-list-row__subtitle" style={{ margin: 0 }}>
-            The vault encrypts platform tokens and sync credentials with AES-256-GCM under a
-            passphrase-derived key (Argon2id). Optional — device-level protection otherwise.
-          </p>
-          <input className="neo-field__input" type="password" placeholder="Vault passphrase (8+ chars)" aria-label="Vault passphrase" value={pass} onChange={(e) => setPass(e.target.value)} />
-          <input className="neo-field__input" type="password" placeholder="Confirm passphrase" aria-label="Confirm passphrase" value={confirmPass} onChange={(e) => setConfirmPass(e.target.value)} />
-          {error && <Callout kind="danger">{error}</Callout>}
-          <Button label="Create vault" fullWidth disabled={pass.length < 8 || pass !== confirmPass} onClick={async () => {
-            setError(null);
-            try {
-              await vault.setup(pass);
-              setPass("");
-              setConfirmPass("");
-            } catch (e) {
-              setError(e instanceof Error ? e.message : "Could not create the vault.");
-            }
-          }} />
-        </>
-      ) : vault.dek === null ? (
-        <>
-          <Callout kind="neutral">Vault is locked. Unlock to use bounty tokens or sync.</Callout>
-          <input className="neo-field__input" type="password" placeholder="Vault passphrase" aria-label="Vault passphrase" value={pass} onChange={(e) => setPass(e.target.value)} onKeyDown={(e) => e.key === "Enter" && vault.unlock(pass).then((ok) => !ok && setError("Wrong passphrase"))} />
-          {error && <Callout kind="danger">{error}</Callout>}
-          <Button label="Unlock" fullWidth onClick={async () => {
-            setError(null);
-            const ok = await vault.unlock(pass);
-            if (!ok) setError("Wrong passphrase");
-            else setPass("");
-          }} />
-        </>
-      ) : (
-        <p className="neo-list-row__subtitle" style={{ margin: 0 }}>Vault unlocked — it auto-locks after 5 minutes in the background.</p>
-      )}
+    <Card>
+      <CardContent className="grid gap-4 p-4">
+        <div>
+          <p className="text-sm font-semibold">Vault & sync</p>
+          <p className="text-xs text-muted-foreground">Tokens and sync credentials are sealed with AES-256-GCM (Argon2id KDF).</p>
+        </div>
 
-      <div style={{ borderTop: "1px solid var(--outline)", paddingTop: "var(--sp-m)", display: "grid", gap: "var(--sp-m)" }}>
-        <h2 className="neo-mono-label" style={{ margin: 0 }}>ENCRYPTED SYNC</h2>
-        {!syncOn ? (
+        {!vault.hasBlob ? (
           <>
-            <p className="neo-list-row__subtitle" style={{ margin: 0 }}>
-              Push an encrypted snapshot of your data and pull it on another device. The server stores only ciphertext.
-            </p>
-            <Button variant="secondary" label="Enable sync" fullWidth disabled={vault.dek === null || busy} onClick={async () => {
-              setBusy(true);
+            <Input type="password" placeholder="Create vault passphrase (8+ chars)" aria-label="Vault passphrase" value={pass} onChange={(e) => setPass(e.target.value)} />
+            {error && <Callout tone="destructive">{error}</Callout>}
+            <Button className="w-full" disabled={pass.length < 8} onClick={async () => {
               setError(null);
-              try {
-                await enableSync();
-                await refreshSync();
-                setNote("Sync enabled and first snapshot pushed.");
-              } catch (e) {
-                setError(e instanceof Error ? e.message : "Could not enable sync.");
-              } finally {
-                setBusy(false);
-              }
-            }} />
+              try { await vault.setup(pass); setPass(""); } catch (e) { setError(e instanceof Error ? e.message : "Could not create the vault."); }
+            }}>
+              Create vault
+            </Button>
+          </>
+        ) : vault.dek === null ? (
+          <>
+            <Callout tone="info">Vault is locked. Unlock to use bounty tokens or sync.</Callout>
+            <Input type="password" placeholder="Vault passphrase" aria-label="Vault passphrase" value={pass} onChange={(e) => setPass(e.target.value)} />
+            {error && <Callout tone="destructive">{error}</Callout>}
+            <Button className="w-full" onClick={async () => {
+              setError(null);
+              const ok = await vault.unlock(pass);
+              if (!ok) setError("Wrong passphrase");
+              else setPass("");
+            }}>
+              Unlock
+            </Button>
           </>
         ) : (
-          <>
-            {devices.map((d) => (
-              <div key={d.device_id} className="neo-list-row" style={{ cursor: "default", minHeight: 44 }}>
-                <div className="neo-list-row__body">
-                  <span className="neo-list-row__title" style={{ fontFamily: "var(--font-mono)" }}>{d.device_id}</span>
-                  <span className="neo-mono-body">{new Date(d.updated_at).toLocaleString()} · {(d.size / 1024).toFixed(0)} KB</span>
-                </div>
-              </div>
-            ))}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--sp-m)" }}>
-              <Button compact variant="secondary" label="Push now" disabled={busy} onClick={async () => {
-                setBusy(true);
-                try { await push(); setNote("Pushed."); } catch (e) { setError(e instanceof Error ? e.message : "Push failed."); } finally { setBusy(false); }
-              }} />
-              <Button compact variant="secondary" label="Pull & merge" disabled={busy} onClick={async () => {
-                setBusy(true);
-                try { const r = await pull(); setNote(`Merged ${r.merged} device snapshot(s).`); } catch (e) { setError(e instanceof Error ? e.message : "Pull failed."); } finally { setBusy(false); }
-              }} />
-            </div>
-            <Button compact variant="danger" label="Disable sync & revoke token" disabled={busy} onClick={async () => {
-              setBusy(true);
-              try { await disableSync(); await refreshSync(); } finally { setBusy(false); }
-            }} />
-          </>
+          <Badge variant="success" className="w-fit">Vault unlocked · auto-locks after 5 min in background</Badge>
         )}
-        {note && <Callout kind="info">{note}</Callout>}
-        {error && <Callout kind="danger">{error}</Callout>}
-      </div>
-    </section>
+
+        <div className="border-t border-border pt-4">
+          {!syncOn ? (
+            <>
+              <p className="mb-3 text-sm text-muted-foreground">Push an encrypted snapshot and pull it on another device. The server stores only ciphertext.</p>
+              <Button variant="secondary" className="w-full" disabled={vault.dek === null || busy} onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try { await enableSync(); await refreshSync(); setNote("Sync enabled and first snapshot pushed."); }
+                catch (e) { setError(e instanceof Error ? e.message : "Could not enable sync."); }
+                finally { setBusy(false); }
+              }}>
+                Enable sync
+              </Button>
+            </>
+          ) : (
+            <>
+              {devices.map((d) => (
+                <div key={d.device_id} className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2 font-mono text-xs">
+                  <span>{d.device_id}</span>
+                  <span className="text-muted-foreground">{new Date(d.updated_at).toLocaleString()} · {(d.size / 1024).toFixed(0)} KB</span>
+                </div>
+              ))}
+              <div className="mt-2 grid grid-cols-2 gap-3">
+                <Button variant="secondary" size="sm" disabled={busy} onClick={async () => {
+                  setBusy(true);
+                  try { await push(); setNote("Pushed."); } catch (e) { setError(e instanceof Error ? e.message : "Push failed."); } finally { setBusy(false); }
+                }}>Push now</Button>
+                <Button variant="secondary" size="sm" disabled={busy} onClick={async () => {
+                  setBusy(true);
+                  try { const r = await pull(); setNote(`Merged ${r.merged} device snapshot(s).`); } catch (e) { setError(e instanceof Error ? e.message : "Pull failed."); } finally { setBusy(false); }
+                }}>Pull & merge</Button>
+              </div>
+              <Button variant="destructive" size="sm" className="mt-2 w-full" disabled={busy} onClick={async () => {
+                setBusy(true);
+                try { await disableSync(); await refreshSync(); } finally { setBusy(false); }
+              }}>
+                Disable sync & revoke token
+              </Button>
+            </>
+          )}
+          {note && <Callout tone="info">{note}</Callout>}
+          {error && <Callout tone="destructive">{error}</Callout>}
+        </div>
+      </CardContent>
+    </Card>
   );
 }

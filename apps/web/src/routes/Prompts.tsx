@@ -1,12 +1,12 @@
-/**
- * S24 — AI import prompts. Info callout with Bolt; 5 scrollable tabs (Full
- * plan / Goals / Tasks / Habits / Schedule); copy button → «Copied ✓» for 2s
- * + haptic; selectable mono viewer with expand/collapse.
- */
+/** S24 — AI import prompts: 5 tabs, copy with confirmation, expandable viewer. */
 
 import { useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { Callout, Icon, TopBar } from "@ne0/neo-ui";
+import { Check, Copy, Zap } from "lucide-react";
+import { Page, PageHeader } from "../ui/misc.js";
+import { Callout } from "../ui/misc.js";
+import { Button } from "../ui/button.js";
+import { Tabs } from "../ui/tabs.js";
+import { cn } from "../lib/utils.js";
 
 const PROMPTS: { tab: string; text: string }[] = [
   {
@@ -54,7 +54,6 @@ My typical day: [DESCRIBE YOUR DAILY SCHEDULE HERE]`,
 ];
 
 export default function Prompts(): JSX.Element {
-  const navigate = useNavigate();
   const [tab, setTab] = useState(0);
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -68,54 +67,32 @@ export default function Prompts(): JSX.Element {
   }
 
   return (
-    <div className="neo-screen">
-      <TopBar variant="sub" title="AI import prompts" onBack={() => navigate("/more")} />
-      <div className="neo-content">
-        <Callout kind="info">
-          <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <Icon name="bolt" size={16} />
-            Paste a prompt into any AI chat, fill the bracketed part, and import the JSON it returns from the Import screen.
-          </span>
-        </Callout>
+    <Page>
+      <PageHeader title="AI import prompts" description="Paste into any AI chat, fill the bracketed part, import the JSON it returns." />
 
-        <div role="tablist" style={{ display: "flex", gap: "var(--sp-s)", overflowX: "auto", paddingBottom: 4 }}>
-          {PROMPTS.map((p, i) => (
-            <button
-              key={p.tab}
-              role="tab"
-              aria-selected={i === tab}
-              type="button"
-              className={`neo-chip ${i === tab ? "neo-chip--selected" : ""}`}
-              onClick={() => setTab(i)}
-            >
-              {p.tab}
-            </button>
-          ))}
-        </div>
+      <Callout tone="primary" icon={Zap} className="mb-4">
+        The prompts return exactly the shape the importer accepts — no manual mapping needed.
+      </Callout>
 
-        <div style={{ position: "relative" }}>
-          <pre
-            style={{
-              margin: 0, background: "var(--surface-alt)", borderRadius: "var(--radius-md)", padding: 16,
-              fontFamily: "var(--font-mono)", fontSize: 13, lineHeight: "20px", whiteSpace: "pre-wrap",
-              maxHeight: expanded ? "none" : 360, overflow: "hidden", userSelect: "text",
-              maskImage: expanded ? undefined : "linear-gradient(to bottom, black 80%, transparent)",
-              WebkitMaskImage: expanded ? undefined : "linear-gradient(to bottom, black 80%, transparent)",
-            }}
-          >
-            {prompt.text}
-          </pre>
-        </div>
+      <Tabs tabs={PROMPTS.map((p) => p.tab)} value={prompt.tab} onChange={(t) => setTab(PROMPTS.findIndex((p) => p.tab === t))} className="mb-4" />
 
-        <div style={{ display: "flex", gap: "var(--sp-m)" }}>
-          <button type="button" className="neo-btn neo-btn--primary" style={{ flex: 1 }} onClick={copy} aria-label="Copy prompt">
-            <Icon name={copied ? "check" : "download"} size={18} /> {copied ? "Copied ✓" : "Copy"}
-          </button>
-          <button type="button" className="neo-btn neo-btn--secondary" onClick={() => setExpanded(!expanded)}>
-            {expanded ? "Collapse" : "Expand"}
-          </button>
-        </div>
+      <pre
+        className={cn(
+          "overflow-hidden whitespace-pre-wrap rounded-xl border border-border bg-muted/40 p-4 font-mono text-xs leading-relaxed",
+          !expanded && "max-h-80 [mask-image:linear-gradient(to_bottom,black_75%,transparent)]",
+        )}
+      >
+        {prompt.text}
+      </pre>
+
+      <div className="mt-4 flex gap-2">
+        <Button className="flex-1" onClick={copy}>
+          {copied ? <Check /> : <Copy />} {copied ? "Copied ✓" : "Copy prompt"}
+        </Button>
+        <Button variant="secondary" onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Collapse" : "Expand"}
+        </Button>
       </div>
-    </div>
+    </Page>
   );
 }

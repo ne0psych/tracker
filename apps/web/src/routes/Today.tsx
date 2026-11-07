@@ -1,18 +1,23 @@
 /**
- * S03 — Today. Date navigator (future disabled), points bar, plan blocks,
- * RULE R-03 card, non-negotiables (habits), tasks with recurrence spawn,
- * journal CTA. Autosaves every change.
+ * Today (S03) — date navigator, points card, plan blocks (R-03), habits,
+ * tasks with recurrence spawn, journal CTA.
  */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { addDays, describeSchedule, isoWeekday, parseDate, toDateKey } from "@ne0/domain";
-import { Card, Icon, RuleCard, SectionHeader } from "@ne0/neo-ui";
-import { db, uuid, type Habit, type PlanBlock, type Task } from "../db/db.js";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Lightbulb, PenLine, Plus } from "lucide-react";
+import { db, type Habit, type PlanBlock, type Task } from "../db/db.js";
 import { blocksForDate, habitsDueOn, minutesToHHMM, parseSchedule, tasksForDate } from "../data/queries.js";
 import { recomputeDayPoints, todayProgress } from "../data/points.js";
 import { addTask, parkIdea, setHabitLog, toggleTask } from "../data/tasks.js";
-import { PointsBar } from "../components/bits.js";
+import { Page } from "../ui/misc.js";
+import { Badge } from "../ui/badge.js";
+import { Button } from "../ui/button.js";
+import { Card, CardContent } from "../ui/card.js";
+import { Input } from "../ui/input.js";
+import { Progress } from "../ui/misc.js";
+import { cn } from "../lib/utils.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -28,7 +33,6 @@ export default function Today(): JSX.Element {
   const [newTask, setNewTask] = useState("");
 
   const today = toDateKey(new Date());
-  const isFuture = date > today;
   const isToday = date === today;
 
   const refresh = useCallback(async () => {
@@ -52,24 +56,18 @@ export default function Today(): JSX.Element {
 
   const d = parseDate(date);
   const dateLabel = `${WD[(isoWeekday(date) - 1 + 7) % 7]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-
   const doneBlocks = blocks.filter((b) => b.done).length;
-  const blockPct = blocks.length > 0 ? doneBlocks / blocks.length : 0;
   const ticked = habits.filter((h) => logged.get(h.id) !== undefined).length;
 
   async function toggleBlock(b: PlanBlock, minimal = false) {
-    if (b.done) {
-      await db.planBlocks.update(b.id, { done: false, minimal: false });
-    } else {
-      await db.planBlocks.update(b.id, { done: true, minimal });
-    }
+    if (b.done) await db.planBlocks.update(b.id, { done: false, minimal: false });
+    else await db.planBlocks.update(b.id, { done: true, minimal });
     await recomputeDayPoints(date);
     refresh();
   }
 
   async function toggleHabit(h: Habit) {
-    const current = logged.get(h.id);
-    await setHabitLog(h.id, date, current !== undefined ? null : 2);
+    await setHabitLog(h.id, date, logged.get(h.id) !== undefined ? null : 2);
     refresh();
   }
 
@@ -82,210 +80,199 @@ export default function Today(): JSX.Element {
   }
 
   return (
-    <div className="neo-screen">
-      <header className="neo-topbar">
-        <button
-          type="button"
-          className="neo-topbar__icon-btn"
-          aria-label="Previous day"
-          onClick={() => setDate(addDays(date, -1))}
-        >
-          <Icon name="chevron-left" size={22} />
-        </button>
-        <h1 className="neo-topbar__title" style={{ margin: 0, textAlign: "center" }}>
-          {isToday ? "Today" : dateLabel}
-          {!isToday && <span className="neo-mono-body" style={{ display: "block" }}>{dateLabel}</span>}
-        </h1>
-        <button
-          type="button"
-          className="neo-topbar__icon-btn"
+    <Page>
+      {/* Date navigator */}
+      <div className="mb-6 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="icon" aria-label="Previous day" onClick={() => setDate(addDays(date, -1))}>
+          <ChevronLeft />
+        </Button>
+        <div className="text-center">
+          <h1 className="text-lg font-bold">{isToday ? "Today" : dateLabel}</h1>
+          {!isToday && <p className="text-xs text-muted-foreground">{dateLabel}</p>}
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
           aria-label="Next day"
           disabled={isToday}
-          style={isToday ? { opacity: 0.3, cursor: "not-allowed" } : undefined}
           onClick={() => !isToday && setDate(addDays(date, 1))}
         >
-          <Icon name="chevron-right" size={22} />
-        </button>
-      </header>
-
-      <div className="neo-content">
-        <Card>{isToday && <PointsBar points={points.points} goal={points.goal} />}</Card>
-
-        <SectionHeader title="Plan for the day" />
-        <Card>
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--sp-m)", marginBottom: "var(--sp-m)" }}>
-            <div className="neo-ring" style={{ width: 48, height: 48, position: "relative" }}>
-              <svg width={48} height={48} aria-hidden="true">
-                <circle className="neo-ring__track" cx={24} cy={24} r={19} fill="none" strokeWidth={8} />
-                <circle
-                  className="neo-ring__bar"
-                  cx={24} cy={24} r={19} fill="none" strokeWidth={8} strokeLinecap="round"
-                  strokeDasharray={2 * Math.PI * 19}
-                  strokeDashoffset={2 * Math.PI * 19 * (1 - blockPct)}
-                />
-              </svg>
-              <div className="neo-ring__center"><span className="neo-mono-body" style={{ fontSize: 11 }}>{Math.round(blockPct * 100)}%</span></div>
-            </div>
-            <span className="neo-mono-body">{doneBlocks} of {blocks.length} blocks</span>
-          </div>
-          {blocks.length === 0 ? (
-            <p className="neo-list-row__subtitle" style={{ margin: 0 }}>No blocks for this template.</p>
-          ) : (
-            <div style={{ display: "grid" }}>
-              {blocks.map((b) => (
-                <div key={b.id} className="neo-list-row" style={{ cursor: "default" }}>
-                  <button
-                    type="button"
-                    aria-label={b.done ? `Undo ${b.title}` : `Complete ${b.title}`}
-                    onClick={() => toggleBlock(b)}
-                    style={{
-                      width: 28, height: 28, borderRadius: "50%", flexShrink: 0, cursor: "pointer",
-                      border: "2px solid var(--accent)", background: b.done ? "var(--accent)" : "transparent",
-                      color: "var(--on-accent)", display: "grid", placeItems: "center",
-                    }}
-                  >
-                    {b.done && <Icon name="check" size={16} />}
-                  </button>
-                  <div className="neo-list-row__body">
-                    <span className="neo-list-row__title" style={{ textDecoration: b.done ? "line-through" : undefined }}>
-                      {b.title}
-                    </span>
-                    <span className="neo-list-row__subtitle neo-list-row__subtitle--mono">
-                      {minutesToHHMM(b.startMinutes)} · {b.durationMinutes} min
-                    </span>
-                  </div>
-                  {!b.done && (
-                    <button
-                      type="button"
-                      className="neo-chip"
-                      aria-label={`Mark ${b.title} as 15-minute minimum (R-03)`}
-                      onClick={() => toggleBlock(b, true)}
-                    >
-                      15 min
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-
-        <RuleCard
-          ruleId="RULE R-03"
-          text="Can't face a full block? Open the tool and give it 15 minutes. That still counts."
-        />
-
-        <SectionHeader title="Non-negotiables" count={habits.length} />
-        <Card>
-          <p className="neo-mono-body" style={{ margin: "0 0 var(--sp-s)" }}>{ticked} of {habits.length} ticked</p>
-          {habits.length === 0 ? (
-            <p className="neo-list-row__subtitle" style={{ margin: 0 }}>Nothing due today.</p>
-          ) : (
-            habits.map((h) => {
-              const done = logged.get(h.id) !== undefined;
-              return (
-                <div key={h.id} className="neo-list-row" style={{ cursor: "default" }}>
-                  <button
-                    type="button"
-                    aria-label={done ? `Unlog ${h.name}` : `Log ${h.name}`}
-                    onClick={() => toggleHabit(h)}
-                    style={{
-                      width: 28, height: 28, borderRadius: "50%", flexShrink: 0, cursor: "pointer",
-                      border: "2px solid var(--accent)", background: done ? "var(--accent)" : "transparent",
-                      color: "var(--on-accent)", display: "grid", placeItems: "center",
-                    }}
-                  >
-                    {done && <Icon name="check" size={16} />}
-                  </button>
-                  <div className="neo-list-row__body">
-                    <span className="neo-list-row__title" style={{ textDecoration: done ? "line-through" : undefined }}>{h.name}</span>
-                    <span className="neo-list-row__subtitle neo-list-row__subtitle--mono">
-                      {describeSchedule(parseSchedule(h.scheduleJson))}
-                    </span>
-                  </div>
-                  <span aria-hidden="true">🔥</span>
-                </div>
-              );
-            })
-          )}
-        </Card>
-
-        <SectionHeader title="Tasks for this day" count={tasks.length} />
-        <Card>
-          <div style={{ display: "flex", gap: "var(--sp-s)" }}>
-            <input
-              className="neo-field__input"
-              style={{ flex: 1, minHeight: 48 }}
-              placeholder="Add a task"
-              aria-label="Add a task"
-              value={newTask}
-              onChange={(e) => setNewTask(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && onAddTask()}
-            />
-            <button type="button" className="neo-btn neo-btn--tonal neo-btn--compact" onClick={onAddTask} aria-label="Add task">
-              <Icon name="plus" size={20} />
-            </button>
-          </div>
-          {tasks.length === 0 ? (
-            <p className="neo-list-row__subtitle" style={{ marginTop: "var(--sp-m)" }}>No tasks for this day.</p>
-          ) : (
-            <div style={{ display: "grid", marginTop: "var(--sp-m)" }}>
-              {tasks.map((t) => (
-                <div key={t.id} className="neo-list-row" style={{ cursor: "default" }}>
-                  <button
-                    type="button"
-                    aria-label={t.done ? `Reopen ${t.title}` : `Complete ${t.title}`}
-                    onClick={() => toggleTask(t).then(refresh)}
-                    style={{
-                      width: 28, height: 28, borderRadius: "50%", flexShrink: 0, cursor: "pointer",
-                      border: "2px solid var(--accent)", background: t.done ? "var(--accent)" : "transparent",
-                      color: "var(--on-accent)", display: "grid", placeItems: "center",
-                    }}
-                  >
-                    {t.done && <Icon name="check" size={16} />}
-                  </button>
-                  <div className="neo-list-row__body">
-                    <span className="neo-list-row__title" style={{ textDecoration: t.done ? "line-through" : undefined }}>{t.title}</span>
-                    {t.recurrenceJson && t.recurrenceJson !== "daily" ? (
-                      <span className="neo-list-row__subtitle neo-list-row__subtitle--mono">
-                        {describeSchedule(parseSchedule(t.recurrenceJson))}
-                      </span>
-                    ) : t.recurrenceJson === "daily" ? (
-                      <span className="neo-list-row__subtitle neo-list-row__subtitle--mono">Every day</span>
-                    ) : null}
-                  </div>
-                  {!t.done && (
-                    <button
-                      type="button"
-                      className="neo-topbar__icon-btn"
-                      style={{ width: 40, height: 40 }}
-                      aria-label={`Park ${t.title} for later`}
-                      onClick={async () => {
-                        await parkIdea(t.title);
-                        await db.tasks.delete(t.id);
-                        refresh();
-                      }}
-                    >
-                      <Icon name="lightbulb" size={18} />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-
-        <Card onClick={() => navigate("/journal")}>
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--sp-m)" }}>
-            <span className="neo-list-row__tile"><Icon name="edit" size={20} /></span>
-            <div className="neo-list-row__body">
-              <span className="neo-list-row__title">Three lines, before 22:30</span>
-              <span className="neo-list-row__subtitle">Open the journal — saved automatically.</span>
-            </div>
-            <Icon name="chevron-right" size={20} />
-          </div>
-        </Card>
+          <ChevronRight />
+        </Button>
       </div>
-    </div>
+
+      <div className="space-y-4">
+        {/* Points */}
+        <Card>
+          <CardContent className="flex items-center justify-between gap-4 py-4">
+            <div className="flex-1">
+              <div className="mb-1.5 flex justify-between text-sm">
+                <span className="font-semibold">{points.points} / {points.goal} pts</span>
+                {points.points >= points.goal && <Badge variant="success">goal met</Badge>}
+              </div>
+              <Progress value={points.goal ? points.points / points.goal : 0} />
+            </div>
+            <CalendarDays className="size-5 text-muted-foreground" />
+          </CardContent>
+        </Card>
+
+        {/* Plan for the day */}
+        <section>
+          <h2 className="mb-2 text-sm font-semibold text-muted-foreground">Plan for the day</h2>
+          <Card>
+            <CardContent className="p-2">
+              {blocks.length === 0 ? (
+                <p className="p-4 text-sm text-muted-foreground">No blocks for this template.</p>
+              ) : (
+                <div className="divide-y divide-border">
+                  {blocks.map((b) => (
+                    <div key={b.id} className="flex items-center gap-3 px-2 py-2.5">
+                      <button
+                        type="button"
+                        aria-label={b.done ? `Undo ${b.title}` : `Complete ${b.title}`}
+                        onClick={() => toggleBlock(b)}
+                        className={cn(
+                          "flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
+                          b.done ? "border-primary bg-primary text-primary-foreground" : "border-border",
+                        )}
+                      >
+                        {b.done && <Check className="size-3" />}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <p className={cn("truncate text-sm font-medium", b.done && "text-muted-foreground line-through")}>{b.title}</p>
+                        <p className="font-mono text-xs text-muted-foreground">{minutesToHHMM(b.startMinutes)} · {b.durationMinutes} min</p>
+                      </div>
+                      {!b.done && (
+                        <Button variant="outline" size="sm" onClick={() => toggleBlock(b, true)}>
+                          15 min
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+          <p className="mt-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+            <span className="font-mono font-semibold text-primary">RULE R-03</span> · Can't face a full
+            block? Open the tool and give it 15 minutes. That still counts.
+          </p>
+        </section>
+
+        {/* Non-negotiables */}
+        <section>
+          <h2 className="mb-2 text-sm font-semibold text-muted-foreground">Non-negotiables · {ticked} of {habits.length}</h2>
+          <Card>
+            <CardContent className="p-2">
+              {habits.length === 0 ? (
+                <p className="p-4 text-sm text-muted-foreground">Nothing due today.</p>
+              ) : (
+                <div className="divide-y divide-border">
+                  {habits.map((h) => {
+                    const done = logged.get(h.id) !== undefined;
+                    return (
+                      <div key={h.id} className="flex items-center gap-3 px-2 py-2.5">
+                        <button
+                          type="button"
+                          aria-label={done ? `Unlog ${h.name}` : `Log ${h.name}`}
+                          onClick={() => toggleHabit(h)}
+                          className={cn(
+                            "flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
+                            done ? "border-primary bg-primary text-primary-foreground" : "border-border",
+                          )}
+                        >
+                          {done && <Check className="size-3" />}
+                        </button>
+                        <p className={cn("flex-1 truncate text-sm font-medium", done && "text-muted-foreground line-through")}>{h.name}</p>
+                        <span className="font-mono text-xs text-muted-foreground">{describeSchedule(parseSchedule(h.scheduleJson))}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </section>
+
+        {/* Tasks */}
+        <section>
+          <h2 className="mb-2 text-sm font-semibold text-muted-foreground">Tasks for this day</h2>
+          <Card>
+            <CardContent className="p-3">
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Add a task…"
+                  value={newTask}
+                  onChange={(e) => setNewTask(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && onAddTask()}
+                  aria-label="Add a task"
+                />
+                <Button size="icon" onClick={onAddTask} aria-label="Add task">
+                  <Plus />
+                </Button>
+              </div>
+              {tasks.length > 0 && (
+                <div className="mt-2 divide-y divide-border">
+                  {tasks.map((t) => (
+                    <div key={t.id} className="flex items-center gap-3 px-1 py-2.5">
+                      <button
+                        type="button"
+                        aria-label={t.done ? `Reopen ${t.title}` : `Complete ${t.title}`}
+                        onClick={() => toggleTask(t).then(refresh)}
+                        className={cn(
+                          "flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
+                          t.done ? "border-primary bg-primary text-primary-foreground" : "border-border",
+                        )}
+                      >
+                        {t.done && <Check className="size-3" />}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <p className={cn("truncate text-sm font-medium", t.done && "text-muted-foreground line-through")}>{t.title}</p>
+                        {t.recurrenceJson && (
+                          <p className="font-mono text-xs text-muted-foreground">
+                            {describeSchedule(parseSchedule(t.recurrenceJson))}
+                          </p>
+                        )}
+                      </div>
+                      {!t.done && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Park ${t.title} for later`}
+                          onClick={async () => {
+                            await parkIdea(t.title);
+                            await db.tasks.delete(t.id);
+                            refresh();
+                          }}
+                        >
+                          <Lightbulb />
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </section>
+
+        {/* Journal CTA */}
+        <button
+          type="button"
+          onClick={() => navigate("/journal")}
+          className="flex w-full items-center gap-3 rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/40"
+        >
+          <span className="flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary">
+            <PenLine className="size-4" />
+          </span>
+          <span className="flex-1">
+            <span className="block text-sm font-semibold">Three lines, before 22:30</span>
+            <span className="block text-xs text-muted-foreground">Open the journal — saved automatically.</span>
+          </span>
+          <ChevronRight className="size-4 text-muted-foreground" />
+        </button>
+      </div>
+    </Page>
   );
 }
+

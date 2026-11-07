@@ -1,12 +1,12 @@
 /**
  * S01 lock state (§8.2) — full-screen gate on cold start and on return from
- * background. ZERO user data renders while locked (the gate sits above the
- * route tree in App). Unlock = WebAuthn platform-auth assertion (the biometric
- * equivalent). Failure shows guidance instead of data.
+ * background. ZERO user data renders while locked. Unlock = WebAuthn
+ * platform-auth assertion. Failure shows guidance instead of data.
  */
 
 import { useState, type JSX } from "react";
-import { Callout } from "@ne0/neo-ui";
+import { Fingerprint } from "lucide-react";
+import { Button } from "../ui/button.js";
 
 const UNLOCK_KEY = "ne0.unlocked";
 
@@ -14,7 +14,7 @@ export function isUnlocked(): boolean {
   try {
     return sessionStorage.getItem(UNLOCK_KEY) === "1";
   } catch {
-    return true; // storage blocked (private mode) — don't brick the app
+    return true;
   }
 }
 
@@ -37,10 +37,9 @@ export function markLocked(): void {
 export async function verifyPresence(): Promise<boolean> {
   if (!window.PublicKeyCredential) return false;
   try {
-    const challenge = crypto.getRandomValues(new Uint8Array(32));
     await navigator.credentials.get({
       publicKey: {
-        challenge,
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
         userVerification: "required",
         timeout: 60_000,
         rpId: window.location.hostname,
@@ -52,7 +51,6 @@ export async function verifyPresence(): Promise<boolean> {
   }
 }
 
-/** Setup-time check: the device must have a screen lock to proceed. */
 export async function testPlatformAuth(): Promise<boolean> {
   if (!window.PublicKeyCredential) return false;
   try {
@@ -100,15 +98,22 @@ export default function LockScreen({ onUnlock }: { onUnlock: () => void }): JSX.
   }
 
   return (
-    <div className="neo-onboarding" style={{ placeContent: "center", minHeight: "100dvh" }}>
-      <span className="neo-onboarding__avatar" aria-hidden="true">N</span>
-      <h1 className="neo-title" style={{ margin: 0 }}>Ne0 locked</h1>
-      <p style={{ margin: 0 }}>Unlock with this device's screen lock. Nothing is shown until then.</p>
-      <button type="button" className="neo-btn neo-btn--primary" onClick={unlock} disabled={busy}>
-        {busy ? "Waiting for verification…" : "Unlock"}
-      </button>
-      {error && <Callout kind="danger">{error}</Callout>}
-      <p className="neo-mono-body" style={{ margin: 0 }}>offline · local data only</p>
+    <div className="grid min-h-dvh place-items-center bg-background px-6">
+      <div className="flex w-full max-w-sm flex-col items-center text-center animate-[wm-fade-in_0.25s_ease-out]">
+        <span className="flex size-14 items-center justify-center rounded-2xl bg-primary font-mono text-2xl font-bold text-primary-foreground">
+          N
+        </span>
+        <h1 className="mt-5 text-xl font-bold">Ne0 locked</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Unlock with this device's screen lock. Nothing is shown until then.
+        </p>
+        <Button size="lg" className="mt-6 w-full" onClick={unlock} disabled={busy}>
+          <Fingerprint className="size-4" />
+          {busy ? "Waiting for verification…" : "Unlock"}
+        </Button>
+        {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
+        <p className="mt-8 text-xs text-muted-foreground">offline · local data only</p>
+      </div>
     </div>
   );
 }
