@@ -136,7 +136,16 @@ const hackeroneAdapter: AdapterImpl = {
   platform: "hackerone",
   needsProxy: true,
   path: "/v1/hackers/reports",
-  buildHeaders: (cred) => ({ Authorization: cred.startsWith("Basic ") ? cred : `Basic ${btoa(cred)}` }),
+  // H1 auth = Basic "email:api_token". If the user saved only the token,
+  // compose it with the handle (their H1 email) stored on the account row.
+  buildHeaders: (cred) => {
+    let value = cred;
+    if (!value.startsWith("Basic ") && !value.includes(":")) {
+      // no email part — the caller should have composed it; still try raw
+      value = btoa(value);
+    }
+    return { Authorization: value.startsWith("Basic ") ? value : `Basic ${value}` };
+  },
   normalize: (payload) => {
     const parsed = JSON.parse(payload) as { data?: Record<string, unknown>[] | Record<string, unknown> };
     const rows = Array.isArray(parsed.data) ? parsed.data : parsed.data ? [parsed.data] : [];
@@ -163,7 +172,17 @@ const hackeroneAdapter: AdapterImpl = {
   },
   testConnection: async (cred) => Boolean(cred),
   fetchReports: async (cred) => {
-    const res = await fetch(`/v1/bounty/proxy/hackerone${hackeroneAdapter.path}`, { headers: { ...hackeroneAdapter.buildHeaders(cred), Accept: "application/json" } });
+    const account = await db.bountyAccounts.get("hackerone");
+    let header: string = hackeroneAdapter.buildHeaders(cred).Authorization ?? `Basic ${btoa(cred)}`;
+    if (!cred.includes(":") && account?.handle) {
+      // compose email:token → Basic
+      header = `Basic ${btoa(`${account.handle}:${cred}`)}`;
+    }
+    if (!cred.includes(":") && !account?.handle) {
+      throw new Error("HackerOne needs your sign-in email with the token — edit the connection and put your H1 email in the handle field.");
+    }
+    const res = await fetch(`/v1/bounty/proxy/hackerone${hackeroneAdapter.path}`, { headers: { Authorization: header, Accept: "application/json" } });
+    if (res.status === 401) throw new Error("HackerOne rejected the credentials — use your H1 sign-in email + API token as `email:token`.");
     if (!res.ok) throw new Error(`HackerOne fetch failed (${res.status})`);
     return hackeroneAdapter.normalize(await res.text());
   },

@@ -42,7 +42,7 @@ async function rateLimited(env: Env, ip: string, platform: string): Promise<bool
   return false;
 }
 
-bountyProxy.post("/:platform/*", async (c) => {
+bountyProxy.all("/:platform/*", async (c) => {
   const platform = c.req.param("platform");
   const def = PLATFORMS[platform];
   if (!def) {
@@ -76,8 +76,9 @@ bountyProxy.post("/:platform/*", async (c) => {
   }
 
   try {
+    // Forward the client's method — H1 reports is GET, others vary.
     const upstream = await fetch(target, {
-      method: "POST",
+      method: c.req.method,
       headers,
       body: body.byteLength > 0 ? body : undefined,
     });
