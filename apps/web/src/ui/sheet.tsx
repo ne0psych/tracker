@@ -23,11 +23,18 @@ export function Sheet({
   wide?: boolean;
 }): JSX.Element | null {
   const panelRef = useRef<HTMLDivElement>(null);
+  // Keep onClose in a ref so the focus effect runs only on open/close —
+  // parents pass inline closures; depending on them would refocus on every
+  // keystroke and steal the caret from the field being typed in.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     document.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
@@ -39,7 +46,7 @@ export function Sheet({
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = "";
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
