@@ -42,6 +42,8 @@ export default function Home(): JSX.Element {
     focusMinutes: number;
     overdue: number;
   } | null>(null);
+  // All hooks MUST run unconditionally before any early return (React #310).
+  const dash = useDashboard();
 
   const today = toDateKey(new Date());
 
@@ -130,7 +132,6 @@ export default function Home(): JSX.Element {
       weekLabel={humanWeekRange(isoWeekKey(today))} />],
     ["later", <LaterWidget key="later" ideas={data.parked} />],
   ]);
-  const dash = useDashboard();
 
   return (
     <div className="neo-screen">
