@@ -88,14 +88,14 @@ export async function syncNow(): Promise<{ pulled: number; pushed: boolean }> {
   if (manifestRes.ok) {
     const { devices } = await manifestRes.json() as { devices: SyncDevice[] };
     for (const d of devices.filter((x) => x.device_id !== deviceId())) {
-      const res = await fetch(`${API}/pull/${d.device_id}`, { headers });
-      if (!res.ok) continue;
-      const blob = await res.json() as { ciphertext: string; iv: string };
       try {
+        const res = await fetch(`${API}/pull/${d.device_id}`, { headers });
+        if (!res.ok) continue;
+        const blob = await res.json() as { ciphertext: string; iv: string };
         const pt = await openBlob(key, blob);
         await mergeBackup(JSON.parse(pt) as BackupDto);
         pulled += 1;
-      } catch { /* skip undecryptable blob */ }
+      } catch { /* skip malformed/undecryptable blob */ }
     }
   }
 
@@ -114,12 +114,22 @@ export async function syncNow(): Promise<{ pulled: number; pushed: boolean }> {
 async function sealBlob(key: CryptoKey, text: string): Promise<{ iv: string; ct: string }> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(text));
-  const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+  // chunk-safe base64 — spread on large arrays overflows the stack
+  const b64 = (b: Uint8Array) => {
+    let bin = "";
+    for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
+    return btoa(bin);
+  };
   return { iv: b64(iv), ct: b64(new Uint8Array(ct)) };
 }
 
 async function openBlob(key: CryptoKey, blob: { iv: string; ciphertext: string }): Promise<string> {
-  const b64ToBytes = (s: string) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
+  const b64ToBytes = (s: string) => {
+    const bin = atob(s);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  };
   const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToBytes(blob.iv) }, key, b64ToBytes(blob.ciphertext));
   return new TextDecoder().decode(pt);
 }
