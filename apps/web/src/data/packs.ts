@@ -68,7 +68,7 @@ export async function importPack(pack: NormalizedPack): Promise<PackImportResult
 
   await db.transaction("rw", [
     db.plans, db.planMilestones, db.planTopics, db.planLabs, db.planBlocks,
-    db.habits, db.goals, db.keyResults, db.tasks,
+    db.habits, db.goals, db.keyResults, db.tasks, db.bountyReports,
   ], async () => {
     for (const p of pack.plans) {
       bump((await db.plans.get(p.id)) !== undefined);

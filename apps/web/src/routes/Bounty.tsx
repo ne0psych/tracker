@@ -79,6 +79,9 @@ export default function Bounty(): JSX.Element {
       resolved: reports.filter((r) => r.status === "resolved").length,
       dupes: reports.filter((r) => r.status === "duplicate").length,
       bounties: [...sum.entries()].map(([c, v]) => `${v.toLocaleString()} ${c}`).join(" + ") || "0",
+      cves: reports.filter((r) => r.cveId).length,
+      ghsa: reports.filter((r) => r.ghsaId).length,
+      ghsaAccepted: reports.filter((r) => r.ghsaId && r.ghsaStatus === "accepted").length,
     };
   }, [reports]);
 
@@ -106,11 +109,13 @@ export default function Bounty(): JSX.Element {
 
       <div className="space-y-4">
         {/* Stats */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <StatBox label="Total" value={String(stats.total)} />
           <StatBox label="Triaged" value={String(stats.triaged)} />
           <StatBox label="Resolved" value={String(stats.resolved)} />
           <StatBox label="Duplicates" value={String(stats.dupes)} />
+          <StatBox label="CVE IDs" value={String(stats.cves)} />
+          <StatBox label="GHSA" value={String(stats.ghsa)} hint={stats.ghsaAccepted > 0 ? `${stats.ghsaAccepted} accepted` : undefined} />
         </div>
 
         <Card className="border-primary/25">
@@ -253,11 +258,12 @@ export default function Bounty(): JSX.Element {
   );
 }
 
-function StatBox({ label, value }: { label: string; value: string }): JSX.Element {
+function StatBox({ label, value, hint }: { label: string; value: string; hint?: string }): JSX.Element {
   return (
     <div className="rounded-xl border border-border bg-card p-4">
       <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className="mt-1.5 text-2xl font-bold tabular-nums">{value}</p>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
