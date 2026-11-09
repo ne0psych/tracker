@@ -157,9 +157,16 @@ export function touchSync(): void {
 }
 
 async function runAutoSync(): Promise<void> {
-  if (syncing || !isEnrolled()) return;
+  if (syncing) return;
   syncing = true;
-  try { await syncNow(); } catch { /* offline / not signed in — retry later */ }
+  try {
+    // zero-config: auto-enroll this device whenever a gate session exists
+    if (!isEnrolled()) {
+      const ok = await enroll();
+      if (!ok) return;
+    }
+    await syncNow();
+  } catch { /* offline / not signed in — retried on next trigger */ }
   finally { syncing = false; }
 }
 
