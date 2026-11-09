@@ -1,6 +1,7 @@
 /** Notes FTS (§6.3): token side-table rebuilt on write inside the same transaction. */
 
 import { db, type Note } from "../db/db.js";
+import { touchSync } from "./sync.js";
 
 export function tokenize(text: string): string[] {
   const tokens = text
@@ -17,6 +18,7 @@ export async function saveNote(note: Note): Promise<number> {
     await db.noteFts.where("noteId").equals(note.uuid).delete();
     const tokens = tokenize(`${note.title} ${note.body}`);
     await db.noteFts.bulkAdd(tokens.map((token) => ({ noteId: note.uuid, token })));
+    touchSync();
     return rowid;
   });
 }

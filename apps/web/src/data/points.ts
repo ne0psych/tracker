@@ -16,6 +16,7 @@ import {
   type StreakSettings,
 } from "@ne0/domain";
 import { db } from "../db/db.js";
+import { touchSync } from "./sync.js";
 
 export async function loadStreakSettings(): Promise<StreakSettings> {
   const row = await db.streakSettings.get("singleton");
@@ -73,6 +74,7 @@ export async function recomputeDayPoints(date: string): Promise<number> {
   const points = computeDayPoints(activity);
   const status = resolveDayStatus(points, settings, date);
   await db.streakDays.put({ date, points, status, goal: settings.goal });
+  touchSync();
   return points;
 }
 

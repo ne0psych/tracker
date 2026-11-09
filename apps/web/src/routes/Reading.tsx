@@ -14,6 +14,7 @@ import { Field, Input, Textarea } from "../ui/input.js";
 import { Segmented } from "../ui/tabs.js";
 import { Sheet } from "../ui/sheet.js";
 import { cn } from "../lib/utils.js";
+import { touchSync } from "../data/sync.js";
 
 const FILTERS = ["All", "Unread", "Reading", "Read"] as const;
 
@@ -75,11 +76,13 @@ export default function Reading(): JSX.Element {
       notes: draft.notes.trim() || undefined,
     });
     setDraft(null);
+    touchSync();
     refresh();
   }
 
   async function setStatus(item: ReadingItem, status: ReadingItem["status"]) {
     await db.readingList.update(item.id, { status, readAt: status === "read" ? Date.now() : undefined });
+    touchSync();
     refresh();
   }
 
@@ -157,7 +160,7 @@ export default function Reading(): JSX.Element {
                     id: i.id, title: i.title, url: i.url, source: i.source ?? "",
                     tagsCsv: i.tagsCsv ?? "", notes: i.notes ?? "",
                   })}>Edit</Button>
-                  <Button variant="ghost" size="sm" aria-label={`Delete ${i.title}`} onClick={async () => { await db.readingList.delete(i.id); refresh(); }}>
+                  <Button variant="ghost" size="sm" aria-label={`Delete ${i.title}`} onClick={async () => { await db.readingList.delete(i.id); touchSync(); refresh(); }}>
                     <Trash2 className="size-3.5" />
                   </Button>
                 </div>

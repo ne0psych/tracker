@@ -10,6 +10,7 @@ import {
 } from "@ne0/domain";
 import { db, uuid } from "../db/db.js";
 import { upsertReports } from "./bounty.js";
+import { touchSync } from "./sync.js";
 
 export type { RawPack };
 
@@ -115,6 +116,7 @@ export async function importPack(pack: NormalizedPack): Promise<PackImportResult
         recurrenceJson: "",
       });
     }
+    touchSync();
     for (const r of pack.bountyReports) {
       const existing = await db.bountyReports.where("[platform+reportRef]").equals([r.platform, r.reportRef]).first();
       bump(existing !== undefined);

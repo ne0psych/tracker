@@ -10,7 +10,7 @@ import { ACCENTS, useTheme, type AccentKey, type ThemeMode } from "../state/them
 import { useDashboard, widgetLabel } from "../state/dashboard.js";
 import { exportBackup, triggerDownload } from "../data/backup.js";
 import { db } from "../db/db.js";
-import { disableSync, enableSync, isSyncEnabled, manifest, pull, push } from "../data/sync.js";
+import { disableSync, enroll, isEnrolled, manifest, syncDeviceId, syncNow } from "../data/sync.js";
 import { useVault } from "../state/vault.js";
 import { useIdentity } from "../state/identity.js";
 import { MembersCard } from "../components/settings/members-card.js";
@@ -210,7 +210,7 @@ export default function Settings(): JSX.Element {
 
         <AccessSessionsCard />
 
-        <VaultSyncSection />
+        <AutoSyncSection />
 
         {/* Streak */}
         <Card>
@@ -371,20 +371,21 @@ function AccessSessionsCard(): JSX.Element {
   );
 }
 
-/** Vault (§8.1) + optional E2EE sync (§8.3). Server stores ciphertext only. */
-function VaultSyncSection(): JSX.Element {
+/** Automatic sync — zero-config while signed in. Data syncs across devices. */
+function AutoSyncSection(): JSX.Element {
+  const identity = useIdentity();
   const vault = useVault();
   const [pass, setPass] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [syncOn, setSyncOn] = useState(false);
   const [devices, setDevices] = useState<{ device_id: string; updated_at: number; size: number }[]>([]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
   const refreshSync = useCallback(async () => {
+    identity.refresh();
     try {
-      setSyncOn(await isSyncEnabled());
-      if (useVault.getState().dek && (await isSyncEnabled())) setDevices(await manifest());
+      if (isEnrolled()) setDevices(await manifest());
+      else setDevices([]);
     } catch {
       setDevices([]);
     }
@@ -398,82 +399,67 @@ function VaultSyncSection(): JSX.Element {
   return (
     <Card>
       <CardContent className="grid gap-4 p-4">
-        <div>
-          <p className="text-sm font-semibold">Vault & sync</p>
-          <p className="text-xs text-muted-foreground">Tokens and sync credentials are sealed with AES-256-GCM (Argon2id KDF).</p>
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-semibold">Sync</p>
+            <p className="text-xs text-muted-foreground">
+              Automatic — runs while you're signed in. Encrypted with your private sync key; scoped per user.
+            </p>
+          </div>
+          <Badge variant={isEnrolled() ? "success" : "outline"}>{isEnrolled() ? "on" : "off"}</Badge>
         </div>
 
-        {!vault.hasBlob ? (
-          <>
-            <Input type="password" placeholder="Create vault passphrase (8+ chars)" aria-label="Vault passphrase" value={pass} onChange={(e) => setPass(e.target.value)} />
-            {error && <Callout tone="destructive">{error}</Callout>}
-            <Button className="w-full" disabled={pass.length < 8} onClick={async () => {
-              setError(null);
-              try { await vault.setup(pass); setPass(""); } catch (e) { setError(e instanceof Error ? e.message : "Could not create the vault."); }
-            }}>
-              Create vault
-            </Button>
-          </>
-        ) : vault.dek === null ? (
-          <>
-            <Callout tone="info">Vault is locked. Unlock to use bounty tokens or sync.</Callout>
-            <Input type="password" placeholder="Vault passphrase" aria-label="Vault passphrase" value={pass} onChange={(e) => setPass(e.target.value)} />
-            {error && <Callout tone="destructive">{error}</Callout>}
-            <Button className="w-full" onClick={async () => {
-              setError(null);
-              const ok = await vault.unlock(pass);
-              if (!ok) setError("Wrong passphrase");
-              else setPass("");
-            }}>
-              Unlock
-            </Button>
-          </>
-        ) : (
-          <Badge variant="success" className="w-fit">Vault unlocked · auto-locks after 5 min in background</Badge>
+        {devices.length > 0 && (
+          <div className="overflow-hidden rounded-xl border border-border">
+            {devices.map((d) => (
+              <div key={d.device_id} className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 font-mono text-xs last:border-0">
+                <span>{d.device_id}{d.device_id === syncDeviceId() ? " (this device)" : ""}</span>
+                <span className="text-muted-foreground">{new Date(d.updated_at).toLocaleString()} · {(d.size / 1024).toFixed(0)} KB</span>
+              </div>
+            ))}
+          </div>
         )}
 
+        <div className="grid grid-cols-2 gap-3">
+          <Button variant="secondary" size="sm" disabled={busy} onClick={async () => {
+            setBusy(true); setError(null);
+            try { const r = await syncNow(); setNote(`Pulled ${r.pulled} snapshot(s), pushed this device.`); await refreshSync(); }
+            catch (e) { setError(e instanceof Error ? e.message : "Sync failed"); } finally { setBusy(false); }
+          }}>Sync now</Button>
+          <Button variant="destructive" size="sm" disabled={busy} onClick={async () => {
+            setBusy(true);
+            try { await disableSync(); await refreshSync(); } finally { setBusy(false); }
+          }}>Disable sync</Button>
+        </div>
+
+        {note && <Callout tone="info">{note}</Callout>}
+        {error && <Callout tone="destructive">{error}</Callout>}
+
         <div className="border-t border-border pt-4">
-          {!syncOn ? (
+          <p className="mb-2 text-sm font-semibold">Vault (optional)</p>
+          {!vault.hasBlob ? (
             <>
-              <p className="mb-3 text-sm text-muted-foreground">Push an encrypted snapshot and pull it on another device. The server stores only ciphertext.</p>
-              <Button variant="secondary" className="w-full" disabled={vault.dek === null || busy} onClick={async () => {
-                setBusy(true);
+              <p className="mb-2 text-xs text-muted-foreground">Extra encryption layer for stored credentials. Optional — sync works without it.</p>
+              <Input type="password" placeholder="Vault passphrase (8+ chars)" aria-label="Vault passphrase" value={pass} onChange={(e) => setPass(e.target.value)} />
+              {error && <Callout tone="destructive">{error}</Callout>}
+              <Button className="w-full" disabled={pass.length < 8} onClick={async () => {
                 setError(null);
-                try { await enableSync(); await refreshSync(); setNote("Sync enabled and first snapshot pushed."); }
-                catch (e) { setError(e instanceof Error ? e.message : "Could not enable sync."); }
-                finally { setBusy(false); }
-              }}>
-                Enable sync
-              </Button>
+                try { await vault.setup(pass); setPass(""); } catch (e) { setError(e instanceof Error ? e.message : "Could not create the vault."); }
+              }}>Create vault</Button>
+            </>
+          ) : vault.dek === null ? (
+            <>
+              <Callout tone="info">Vault is locked.</Callout>
+              <Input type="password" placeholder="Vault passphrase" aria-label="Vault passphrase" value={pass} onChange={(e) => setPass(e.target.value)} />
+              <Button className="w-full" onClick={async () => {
+                setError(null);
+                const ok = await vault.unlock(pass);
+                if (!ok) setError("Wrong passphrase"); else setPass("");
+              }}>Unlock</Button>
             </>
           ) : (
-            <>
-              {devices.map((d) => (
-                <div key={d.device_id} className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2 font-mono text-xs">
-                  <span>{d.device_id}</span>
-                  <span className="text-muted-foreground">{new Date(d.updated_at).toLocaleString()} · {(d.size / 1024).toFixed(0)} KB</span>
-                </div>
-              ))}
-              <div className="mt-2 grid grid-cols-2 gap-3">
-                <Button variant="secondary" size="sm" disabled={busy} onClick={async () => {
-                  setBusy(true);
-                  try { await push(); setNote("Pushed."); } catch (e) { setError(e instanceof Error ? e.message : "Push failed."); } finally { setBusy(false); }
-                }}>Push now</Button>
-                <Button variant="secondary" size="sm" disabled={busy} onClick={async () => {
-                  setBusy(true);
-                  try { const r = await pull(); setNote(`Merged ${r.merged} device snapshot(s).`); } catch (e) { setError(e instanceof Error ? e.message : "Pull failed."); } finally { setBusy(false); }
-                }}>Pull & merge</Button>
-              </div>
-              <Button variant="destructive" size="sm" className="mt-2 w-full" disabled={busy} onClick={async () => {
-                setBusy(true);
-                try { await disableSync(); await refreshSync(); } finally { setBusy(false); }
-              }}>
-                Disable sync & revoke token
-              </Button>
-            </>
+            <Badge variant="success" className="w-fit">Vault unlocked · auto-locks after 5 min in background</Badge>
           )}
-          {note && <Callout tone="info">{note}</Callout>}
-          {error && <Callout tone="destructive">{error}</Callout>}
         </div>
       </CardContent>
     </Card>

@@ -51,6 +51,8 @@ syncApi.use("*", async (c, next) => {
 });
 
 // Register a sync token, bound to the signed-in user (gate middleware sets it).
+// Also issues the per-user sync key (created once, reused by every device of
+// that user) so any device can decrypt the user's own synced blobs.
 syncApi.post("/register", async (c) => {
   const userId = c.get("userId");
   if (!userId) return c.json({ error: "unauthorized" }, 401);
@@ -58,12 +60,18 @@ syncApi.post("/register", async (c) => {
   if (await rateLimited(c.env, `reg:${ip}`, 5)) {
     return c.json({ error: "rate_limited" }, 429);
   }
+  let syncKey = await c.env.DB.prepare("SELECT key_hex FROM sync_keys WHERE user_id = ?").bind(userId).first<{ key_hex: string }>();
+  if (!syncKey) {
+    const hex = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    await c.env.DB.prepare("INSERT INTO sync_keys (user_id, key_hex, created_at) VALUES (?, ?, ?)").bind(userId, hex, Date.now()).run();
+    syncKey = { key_hex: hex };
+  }
   const token = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const hash = await sha256Hex(token);
   await c.env.DB.prepare("INSERT INTO sync_tokens (token_hash, label, user_id, created_at) VALUES (?, ?, ?, ?)")
     .bind(hash, "primary", userId, Date.now())
     .run();
-  return c.json({ token }, 201, { "Cache-Control": "no-store" });
+  return c.json({ token, syncKey: syncKey.key_hex }, 201, { "Cache-Control": "no-store" });
 });
 
 // Revoke all tokens (account deletion equivalent).
