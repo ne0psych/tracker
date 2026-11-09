@@ -420,6 +420,11 @@ ${body.trim()}` : body.trim());
       }).filter(Boolean);
       if (lines.length) sections.push(`## Comments\n\n${lines.join("\n")}`);
     }
+    const attachments = Array.isArray(f.attachments) ? f.attachments : [];
+    if (attachments.length > 0) {
+      const lines = attachments.map((a) => `- ${typeof a === "string" ? a : JSON.stringify(a)}`);
+      sections.push(`## Attachments\n\n${lines.join("\n")}`);
+    }
     if (cvss) sections.push(`**CVSS score:** ${cvss}`);
     const duplicateOf = str(f, "duplicateOf");
     if (duplicateOf) sections.push(`**Duplicate of:** ${duplicateOf}`);

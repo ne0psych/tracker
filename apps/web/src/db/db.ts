@@ -356,6 +356,19 @@ export interface PracticeLog {
   createdAt: number;
 }
 
+// ---------- reading list ----------
+export interface ReadingItem {
+  id: string;
+  title: string;
+  url: string;
+  source?: string;
+  tagsCsv?: string;
+  status: "unread" | "reading" | "read";
+  addedAt: number;
+  readAt?: number;
+  notes?: string;
+}
+
 export class Ne0Db extends Dexie {
   plans!: Table<Plan, string>;
   planBlocks!: Table<PlanBlock, string>;
@@ -391,6 +404,7 @@ export class Ne0Db extends Dexie {
   bountySyncLog!: Table<BountySyncLog, number>;
   practiceProfiles!: Table<PracticeProfile, string>;
   practiceLogs!: Table<PracticeLog, string>;
+  readingList!: Table<ReadingItem, string>;
 
   constructor() {
     super("ne0");
@@ -431,6 +445,9 @@ export class Ne0Db extends Dexie {
     this.version(2).stores({
       practiceProfiles: "id, platform",
       practiceLogs: "id, platform, date, [platform+date]",
+    });
+    this.version(3).stores({
+      readingList: "id, status, addedAt",
     });
   }
 }

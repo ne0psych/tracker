@@ -28,7 +28,7 @@ app.get("/healthz", (c) =>
   c.json({
     ok: true,
     service: "ne0-tracker",
-    version: "1.5.0",
+    version: "1.6.0",
     time: new Date().toISOString(),
   }),
 );

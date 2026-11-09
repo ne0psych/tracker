@@ -34,6 +34,7 @@ const Prompts = lazy(() => import("./routes/Prompts.js"));
 const Settings = lazy(() => import("./routes/Settings.js"));
 const About = lazy(() => import("./routes/About.js"));
 const Library = lazy(() => import("./routes/Library.js"));
+const Reading = lazy(() => import("./routes/Reading.js"));
 const Bounty = lazy(() => import("./routes/Bounty.js"));
 const BountyDetail = lazy(() => import("./routes/BountyDetail.js"));
 
@@ -110,6 +111,7 @@ export default function App() {
         <Route path="/settings" element={R(<Settings />)} />
         <Route path="/about" element={R(<About />)} />
         <Route path="/library" element={R(<Library />)} />
+        <Route path="/reading" element={R(<Reading />)} />
         <Route path="/bounty" element={R(<OwnerOnly><Bounty /></OwnerOnly>)} />
         <Route path="/bounty/:reportId" element={R(<OwnerOnly><BountyDetail /></OwnerOnly>)} />
         {/* old hub folded into the sidebar / mobile menu */}
