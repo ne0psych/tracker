@@ -9,7 +9,7 @@ import { Page, PageHeader } from "../ui/misc.js";
 import { Badge } from "../ui/badge.js";
 import { Button } from "../ui/button.js";
 import { Card, CardContent } from "../ui/card.js";
-import { Field, Input, Textarea } from "../ui/input.js";
+import { Field, Input } from "../ui/input.js";
 import { Sheet } from "../ui/sheet.js";
 import { Callout } from "../ui/misc.js";
 import { cn } from "../lib/utils.js";
@@ -195,7 +195,7 @@ export default function BountyDetail(): JSX.Element {
               <Field label="Resolved"><Input type="date" value={editing.resolvedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, resolvedAt: e.target.value || undefined })} /></Field>
               <Field label="Disclosed"><Input type="date" value={editing.disclosedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, disclosedAt: e.target.value || undefined })} /></Field>
             </div>
-            <Field label="Notes (rendered as text)"><Textarea rows={5} value={editing.notesMd ?? ""} onChange={(e) => setEditing({ ...editing, notesMd: e.target.value || undefined })} /></Field>
+            <Field label="Note (one line)"><Input value={editing.notesMd ?? ""} onChange={(e) => setEditing({ ...editing, notesMd: e.target.value || undefined })} /></Field>
             <Button className="w-full" onClick={async () => { await patch(editing); setEditing(null); }}>Save changes</Button>
           </>
         )}
