@@ -39,7 +39,9 @@ export function parsePack(text: string): { pack: NormalizedPack; preview: PackPr
       counts: [
         { label: "Findings", n: pack.bountyReports.length },
         { label: "Plans", n: pack.plans.length },
+        { label: "Plan tracks", n: pack.planTracks.length },
         { label: "Milestones", n: pack.milestones.length },
+        { label: "Phases", n: pack.phases.length },
         { label: "Roadmap rows", n: pack.topics.length },
         { label: "Checklist items", n: pack.labs.length },
         { label: "Schedule blocks", n: pack.blocks.length },
@@ -47,6 +49,8 @@ export function parsePack(text: string): { pack: NormalizedPack; preview: PackPr
         { label: "Goals", n: pack.goals.length },
         { label: "Key results", n: pack.keyResults.length },
         { label: "Tasks", n: pack.tasks.length },
+        { label: "Trackers", n: pack.trackers.length },
+        { label: "Tracker entries", n: pack.trackerEntries.length },
       ].filter((c) => c.n > 0),
       warnings: pack.warnings,
     },
@@ -66,10 +70,18 @@ export async function importPack(pack: NormalizedPack): Promise<PackImportResult
     ? activePlans.find((p) => p.status === "active")!.id
     : undefined;
   const resolvePlanId = (id: string | undefined): string | undefined => id ?? fallbackPlanId;
+  const availableTrackers = new Set(pack.trackers.map((tracker) => tracker.id));
+  for (const entry of pack.trackerEntries) {
+    if (availableTrackers.has(entry.trackerId)) continue;
+    if (!await db.trackers.get(entry.trackerId)) {
+      throw new Error(`Tracker entry "${entry.id}" refers to missing tracker "${entry.trackerId}".`);
+    }
+  }
 
   await db.transaction("rw", [
-    db.plans, db.planMilestones, db.planTopics, db.planLabs, db.planBlocks,
+    db.plans, db.planMilestones, db.planPhases, db.planTracks, db.planTopics, db.planLabs, db.planBlocks,
     db.habits, db.goals, db.keyResults, db.tasks, db.bountyReports,
+    db.trackers, db.trackerEntries,
   ], async () => {
     for (const p of pack.plans) {
       bump((await db.plans.get(p.id)) !== undefined);
@@ -78,6 +90,14 @@ export async function importPack(pack: NormalizedPack): Promise<PackImportResult
     for (const m of pack.milestones) {
       bump((await db.planMilestones.get(m.id)) !== undefined);
       await db.planMilestones.put({ ...m, trackKey: undefined, planId: resolvePlanId(m.planId) });
+    }
+    for (const p of pack.phases) {
+      bump((await db.planPhases.get(p.id)) !== undefined);
+      await db.planPhases.put({ ...p });
+    }
+    for (const t of pack.planTracks) {
+      bump((await db.planTracks.get(t.id)) !== undefined);
+      await db.planTracks.put({ ...t });
     }
     for (const t of pack.topics) {
       bump((await db.planTopics.get(t.id)) !== undefined);
@@ -92,6 +112,7 @@ export async function importPack(pack: NormalizedPack): Promise<PackImportResult
       await db.planBlocks.put({
         id: b.id, planId: resolvePlanId(b.planId), kind: b.kind, date: null,
         title: b.title, startMinutes: b.startMinutes, durationMinutes: b.durationMinutes,
+        scheduleJson: b.scheduleJson, description: b.description,
         done: b.done, minimal: b.minimal,
       });
     }
@@ -115,6 +136,17 @@ export async function importPack(pack: NormalizedPack): Promise<PackImportResult
         groupKey: t.groupKey, priority: t.priority,
         recurrenceJson: "",
       });
+    }
+    const importedAt = Date.now();
+    for (const t of pack.trackers) {
+      const existing = await db.trackers.get(t.id);
+      bump(existing !== undefined);
+      await db.trackers.put({ ...t, createdAt: existing?.createdAt ?? (t.createdAt || importedAt), updatedAt: importedAt });
+    }
+    for (const e of pack.trackerEntries) {
+      const existing = await db.trackerEntries.get(e.id);
+      bump(existing !== undefined);
+      await db.trackerEntries.put({ ...e, createdAt: existing?.createdAt ?? (e.createdAt || importedAt), updatedAt: importedAt });
     }
     touchSync();
     for (const r of pack.bountyReports) {

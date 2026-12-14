@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Check, Lock, ShieldCheck, WifiOff } from "lucide-react";
 import { Button } from "../ui/button.js";
 import { Card, CardContent } from "../ui/card.js";
@@ -43,7 +43,11 @@ export default function Onboarding({ onDone }: { onDone: () => void }): JSX.Elem
 
   async function finish() {
     setBusy(true);
-    await db.meta.put({ key: "onboardingDone", value: new Date().toISOString() });
+    const completedAt = new Date().toISOString();
+    await Promise.all([
+      db.settings.put({ key: "onboardingDone", value: completedAt }),
+      db.meta.put({ key: "onboardingDone", value: completedAt }),
+    ]);
     onDone();
     navigate("/", { replace: true });
   }
@@ -76,16 +80,20 @@ export default function Onboarding({ onDone }: { onDone: () => void }): JSX.Elem
           <div className="flex flex-col items-center text-center">
             <span className="flex size-14 items-center justify-center rounded-2xl bg-primary font-mono text-2xl font-bold text-primary-foreground">N</span>
             <h1 className="mt-5 text-3xl font-bold tracking-tight">Welcome, {name}</h1>
-            <p className="mt-3 text-pretty text-sm leading-relaxed text-muted-foreground">
-              Your personal operating system — plans, routines, habits, focus, notes and reviews.
-              Everything stays on this device. No account.
-            </p>
+            <p className="mt-3 text-pretty text-sm leading-relaxed text-muted-foreground">Your personal operating system — plans, routines, habits, focus, notes and reviews.</p>
+            <Card className="mt-5 w-full border-primary/30 bg-primary/5 text-left">
+              <CardContent className="p-4">
+                <p className="font-medium">Already have a Ne0 workspace?</p>
+                <p className="mt-1 text-sm text-muted-foreground">This device has no local workspace data yet. Restore your existing workspace from Sync before creating a new one.</p>
+                <Link className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-secondary px-4 text-sm font-medium text-secondary-foreground transition-colors hover:bg-secondary/80" to="/settings">Go to Sync settings</Link>
+              </CardContent>
+            </Card>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1"><Lock className="size-3" /> No account</span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1"><WifiOff className="size-3" /> offline · local data only</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1"><Lock className="size-3" /> Account protected</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1"><WifiOff className="size-3" /> Offline ready · syncs when connected</span>
             </div>
-            <Button size="lg" className="mt-8 w-full" onClick={() => setStep(1)}>
-              Set up your workspace <ArrowRight className="size-4" />
+            <Button size="lg" className="mt-3 w-full" onClick={() => setStep(1)}>
+              This is a new workspace <ArrowRight className="size-4" />
             </Button>
           </div>
         )}
@@ -135,8 +143,8 @@ export default function Onboarding({ onDone }: { onDone: () => void }): JSX.Elem
             <div>
               <h1 className="text-xl font-bold">Protect your data</h1>
               <p className="mt-1 text-sm text-muted-foreground">
-                Optional vault: encrypts platform tokens and sync credentials with AES-256-GCM under
-                a passphrase. You can create it later in Settings.
+                Optional vault: protect supported integration credentials with a passphrase.
+                Workspace sync uses your account's separate encryption key. You can create a vault later in Settings.
               </p>
             </div>
             {!vault.hasBlob ? (

@@ -39,7 +39,13 @@ export async function unlockVaultBlob(
   blob: WrappedDek,
   passphrase: string,
 ): Promise<CryptoKey> {
-  const kek = await deriveKek(passphrase, fromB64(blob.saltB64), blob.kdf);
+  if (blob?.v !== 1 || typeof blob.saltB64 !== "string" || !blob.wrapped ||
+      typeof blob.wrapped.iv !== "string" || typeof blob.wrapped.ct !== "string") {
+    throw new Error("Invalid vault key envelope.");
+  }
+  const salt = fromB64(blob.saltB64);
+  if (salt.length < 16 || salt.length > 64) throw new Error("Invalid vault salt.");
+  const kek = await deriveKek(passphrase, salt, blob.kdf);
   const rawDek = await openBytes(kek, blob.wrapped);
   return importDek(rawDek);
 }

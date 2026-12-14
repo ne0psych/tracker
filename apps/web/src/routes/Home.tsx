@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  computeStreak, humanWeekRange, isoWeekKey, toDateKey,
+  computeStreak, humanWeekRange, isoWeekKey, localDateKey,
 } from "@ne0/domain";
 import {
   Bug, CalendarCheck, ChevronRight, Flame, Plus, Timer, Zap,
@@ -22,6 +22,7 @@ import { Button } from "../ui/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card.js";
 import { Progress, Ring, StatCard } from "../ui/misc.js";
 import { cn } from "../lib/utils.js";
+import { getSyncState, subscribeSync } from "../data/sync.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -59,10 +60,12 @@ export default function Home(): JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [data, setData] = useState<HomeData | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const today = toDateKey(new Date());
+  const today = localDateKey(new Date());
 
   const refresh = useCallback(async () => {
+    setLoadError(null);
     const dayStart = new Date(`${today}T00:00:00`);
     const dayEnd = new Date(dayStart);
     dayEnd.setDate(dayEnd.getDate() + 1);
@@ -110,10 +113,35 @@ export default function Home(): JSX.Element {
   }, [today]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch((error: unknown) => {
+      setLoadError(error instanceof Error ? error.message : "Could not load your dashboard.");
+    });
   }, [refresh]);
 
-  if (!data) return <div className="p-6" />;
+  useEffect(() => {
+    let wasSyncing = getSyncState().status === "syncing";
+    return subscribeSync((state) => {
+      if (state.status === "syncing") wasSyncing = true;
+      else if (state.status === "idle" && wasSyncing) {
+        wasSyncing = false;
+        refresh().catch((error: unknown) => {
+          setLoadError(error instanceof Error ? error.message : "Could not refresh your dashboard.");
+        });
+      }
+    });
+  }, [refresh]);
+
+  if (!data) return (
+    <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6" role={loadError ? "alert" : "status"}>
+      {loadError ? (
+        <section className="rounded-2xl border border-border bg-card p-6">
+          <h1 className="text-lg font-semibold">Dashboard data could not be loaded</h1>
+          <p className="mt-2 text-sm text-muted-foreground">{loadError}</p>
+          <Button className="mt-5" onClick={() => refresh().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load your dashboard."))}>Try again</Button>
+        </section>
+      ) : <p className="text-sm text-muted-foreground">Loading your dashboard…</p>}
+    </main>
+  );
 
   const now = new Date();
   const widgets = new Map<WidgetKey, JSX.Element>([
@@ -135,7 +163,7 @@ export default function Home(): JSX.Element {
   ]);
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 pb-24 pt-6 sm:px-6 lg:pb-10">
+    <div className="mx-auto w-full min-w-0 max-w-5xl px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 sm:pt-6 lg:pb-10">
       {/* Greeting */}
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -156,8 +184,9 @@ export default function Home(): JSX.Element {
         </div>
       </div>
 
+
       {/* Stat row */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid min-w-0 grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Day streak" value={String(data.streak.current)} hint={`Best ${data.streak.best} · ${data.streak.freezesInStock} freeze(s)`} icon={Flame} />
         <StatCard label="Points" value={`${data.points.points}/${data.points.goal}`} hint="today" icon={Zap} />
         <StatCard label="Focus" value={`${data.focusMinutes}m`} hint="today" icon={Timer} />
@@ -165,7 +194,7 @@ export default function Home(): JSX.Element {
       </div>
 
       {/* Widget grid */}
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      <div className="mt-4 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
         {dash.order.filter((k) => !dash.hidden.includes(k)).map((k) => widgets.get(k))}
       </div>
     </div>
@@ -180,7 +209,7 @@ function WidgetShell({ title, action, to, children, className }: {
   className?: string;
 }): JSX.Element {
   return (
-    <Card className={cn("flex flex-col", className)}>
+    <Card className={cn("flex w-full min-w-0 flex-col", className)}>
       <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
         <CardTitle className="text-sm font-semibold text-muted-foreground">{title}</CardTitle>
         {action && to && (
@@ -196,15 +225,15 @@ function WidgetShell({ title, action, to, children, className }: {
 
 function GreetingCard({ now }: { now: Date }): JSX.Element {
   return (
-    <Card className="border-primary/25 bg-gradient-to-br from-primary/10 to-transparent sm:col-span-2">
-      <CardContent className="flex items-center justify-between gap-4 py-5">
-        <div>
+    <Card className="min-w-0 border-primary/25 bg-gradient-to-br from-primary/10 to-transparent sm:col-span-2">
+      <CardContent className="flex min-w-0 items-center justify-between gap-4 py-5">
+        <div className="min-w-0">
           <p className="text-sm font-semibold">Plan the day before it plans you.</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            {String(now.getHours()).padStart(2, "0")}:{String(now.getMinutes()).padStart(2, "0")} · no template · everything local
+            {String(now.getHours()).padStart(2, "0")}:{String(now.getMinutes()).padStart(2, "0")} · no template · offline-ready, syncs when connected
           </p>
         </div>
-        <Ring size={56} stroke={6} progress={0}>
+        <Ring size={56} stroke={6} progress={0} className="shrink-0">
           <span className="font-mono text-xs">0%</span>
         </Ring>
       </CardContent>
@@ -230,7 +259,7 @@ function StreakCard({ data }: HomeProps): JSX.Element {
           <span>{d.points.points} / {d.points.goal} pts</span>
           <span>{Math.round(Math.min(1, d.points.goal ? d.points.points / d.points.goal : 0) * 100)}%</span>
         </div>
-        <Progress value={d.points.goal ? d.points.points / d.points.goal : 0} />
+        <Progress label="Today’s points" value={d.points.goal ? d.points.points / d.points.goal : 0} />
       </div>
     </WidgetShell>
   );
@@ -265,7 +294,7 @@ function LegendRow({ label, frac }: { label: string; frac: number }): JSX.Elemen
     <div className="flex items-center justify-between gap-2">
       <span className="text-muted-foreground">{label}</span>
       <div className="flex flex-1 items-center gap-2">
-        <Progress value={frac} className="flex-1" />
+        <Progress label={`${label} completion`} value={frac} className="flex-1" />
         <span className="w-9 text-right font-mono text-xs tabular-nums">{Math.round(frac * 100)}%</span>
       </div>
     </div>
@@ -281,9 +310,9 @@ function PlansCard({ data }: { data: HomeData }): JSX.Element {
       ) : (
         <div className="space-y-1">
           {d.plans.slice(0, 3).map((p) => (
-            <Link key={p.id} to={`/plans/${p.id}`} className="flex items-center justify-between rounded-lg px-2 py-2 transition-colors hover:bg-accent/50">
-              <span className="truncate text-sm font-medium">{p.name}</span>
-              <Badge variant="outline">{p.status}</Badge>
+            <Link key={p.id} to={`/plans/${p.id}`} className="flex min-w-0 items-start justify-between gap-2 rounded-lg px-2 py-2 transition-colors hover:bg-accent/50 sm:items-center">
+              <span className="min-w-0 flex-1 break-words text-sm font-medium leading-5">{p.name}</span>
+              <Badge variant="outline" className="shrink-0">{p.status}</Badge>
             </Link>
           ))}
         </div>
@@ -301,12 +330,12 @@ function MilestonesCard({ data }: { data: HomeData }): JSX.Element {
       ) : (
         <div className="space-y-2">
           {d.milestones.map((m) => (
-            <div key={m.id} className="flex items-center gap-3">
+            <div key={m.id} className="flex min-w-0 items-center gap-3">
               <div className="flex size-10 shrink-0 flex-col items-center justify-center rounded-lg border border-border font-mono text-[10px] leading-tight">
                 <span>{m.date?.slice(8)}</span>
                 <span className="text-muted-foreground">{m.date?.slice(5, 7)}</span>
               </div>
-              <span className="truncate text-sm font-medium">{m.title}</span>
+              <span className="min-w-0 flex-1 break-words text-sm font-medium leading-5">{m.title}</span>
             </div>
           ))}
         </div>
@@ -327,10 +356,10 @@ function ScheduleCard({ data }: { data: HomeData }): JSX.Element {
           {d.blocks.slice(0, 5).map((b) => {
             const isNow = !b.done && b.startMinutes <= nowM && nowM < b.startMinutes + b.durationMinutes;
             return (
-              <div key={b.id} className="flex items-center gap-3 rounded-lg px-2 py-1.5">
+              <div key={b.id} className="flex min-w-0 items-center gap-3 rounded-lg px-2 py-1.5">
                 <span className="w-10 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{minutesToHHMM(b.startMinutes)}</span>
-                <span className={cn("truncate text-sm", b.done && "text-muted-foreground line-through")}>{b.title}</span>
-                {isNow && <Badge className="ml-auto">NOW</Badge>}
+                <span className={cn("min-w-0 flex-1 break-words text-sm leading-5", b.done && "text-muted-foreground line-through")}>{b.title}</span>
+                {isNow && <Badge className="shrink-0">NOW</Badge>}
               </div>
             );
           })}
@@ -350,7 +379,7 @@ function TasksCard({ data, onToggle }: { data: HomeData; onToggle: (t: Awaited<R
       ) : (
         <div className="space-y-1">
           {d.tasks.slice(0, 6).map((t) => (
-            <label key={t.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-accent/50">
+            <label key={t.id} className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-accent/50">
               <input
                 type="checkbox"
                 checked={t.done}
@@ -358,7 +387,7 @@ function TasksCard({ data, onToggle }: { data: HomeData; onToggle: (t: Awaited<R
                 className="size-4 rounded border-input accent-[var(--primary)]"
                 aria-label={`Complete ${t.title}`}
               />
-              <span className={cn("truncate text-sm", t.done && "text-muted-foreground line-through")}>{t.title}</span>
+              <span className={cn("min-w-0 flex-1 break-words text-sm leading-5", t.done && "text-muted-foreground line-through")}>{t.title}</span>
             </label>
           ))}
         </div>
@@ -382,7 +411,7 @@ function HabitsCard({ data, today, onToggle }: {
           {d.habits.map((h) => {
             const done = d.loggedIds.has(h.id);
             return (
-              <label key={h.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-accent/50">
+            <label key={h.id} className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-accent/50">
                 <input
                   type="checkbox"
                   checked={done}
@@ -390,7 +419,7 @@ function HabitsCard({ data, today, onToggle }: {
                   className="size-4 rounded border-input accent-[var(--primary)]"
                   aria-label={`Log ${h.name}`}
                 />
-                <span className={cn("truncate text-sm", done && "text-muted-foreground line-through")}>{h.name}</span>
+                <span className={cn("min-w-0 flex-1 break-words text-sm leading-5", done && "text-muted-foreground line-through")}>{h.name}</span>
               </label>
             );
           })}
@@ -466,7 +495,7 @@ function LaterCard({ data }: { data: HomeData }): JSX.Element {
       ) : (
         <div className="space-y-1.5">
           {d.parked.map((i) => (
-            <p key={i.id} className="truncate text-sm text-muted-foreground">· {i.text}</p>
+            <p key={i.id} className="break-words text-sm leading-5 text-muted-foreground">· {i.text}</p>
           ))}
         </div>
       )}

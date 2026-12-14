@@ -4,19 +4,19 @@
  */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { computeStreak, isDueOn, isoWeekMonday, toDateKey } from "@ne0/domain";
+import { addDays, computeStreak, isDueOn, isoWeekMonday, localDateKey } from "@ne0/domain";
 import { Download, TrendingUp } from "lucide-react";
 import { db } from "../db/db.js";
 import { loadStreakSettings } from "../data/points.js";
 import { parseSchedule } from "../data/queries.js";
-import { Page, PageHeader, StatCard } from "../ui/misc.js";
+import { Callout, Page, PageHeader, StatCard } from "../ui/misc.js";
 import { Button } from "../ui/button.js";
 import { Card, CardContent } from "../ui/card.js";
 import { Segmented } from "../ui/tabs.js";
 import { Sparkline } from "../ui/sparkline.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
-const DAY = 86_400_000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 interface Stats {
@@ -33,14 +33,16 @@ interface Stats {
 export default function Insights(): JSX.Element {
   const [period, setPeriod] = useState<"This week" | "This month">("This week");
   const [stats, setStats] = useState<Stats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const today = toDateKey(new Date());
+  const today = localDateKey(new Date());
 
   const refresh = useCallback(async () => {
     const now = new Date();
-    const start = period === "This week" ? new Date(`${isoWeekMonday(today)}T00:00:00`) : new Date(now.getFullYear(), now.getMonth(), 1);
+    const start = period === "This week" ? isoWeekMonday(today) : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
     const days: string[] = [];
-    for (let t = start.getTime(); t <= now.getTime(); t += DAY) days.push(toDateKey(new Date(t)));
+    for (let date = start; date <= today; date = addDays(date, 1)) days.push(date);
 
     const [sessions, habits, logs, tasks, journal, settings, history] = await Promise.all([
       db.focusSessions.toArray(),
@@ -53,7 +55,7 @@ export default function Insights(): JSX.Element {
     ]);
 
     const focusMin = sessions
-      .filter((s) => s.state === "completed" && days.includes(toDateKey(new Date(s.startAt))))
+      .filter((s) => s.state === "completed" && days.includes(localDateKey(new Date(s.startAt))))
       .reduce((n, s) => n + (s.actualMinutes ?? 0), 0);
 
     let due = 0;
@@ -88,8 +90,17 @@ export default function Insights(): JSX.Element {
   }, [period, today]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    let active = true;
+    setLoading(true);
+    setError(null);
+    refresh().catch((e: unknown) => {
+      if (active) setError(e instanceof Error ? e.message : "Could not load insights.");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   async function share() {
     if (!stats) return;
@@ -117,8 +128,17 @@ export default function Insights(): JSX.Element {
         actions={<Segmented options={["This week", "This month"]} value={period} onChange={(v) => setPeriod(v as "This week" | "This month")} />}
       />
 
-      {!stats ? (
-        <div className="p-6" />
+      {error ? (
+        <Callout tone="destructive" className="flex-wrap justify-between">
+          <span>Insights could not be loaded: {error}</span>
+          <Button size="sm" variant="secondary" onClick={() => {
+            setLoading(true);
+            setError(null);
+            refresh().catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load insights.")).finally(() => setLoading(false));
+          }}>Try again</Button>
+        </Callout>
+      ) : loading || !stats ? (
+        <Card aria-busy="true" aria-label="Loading insights"><CardContent className="space-y-3 p-4 sm:p-5"><div className="h-5 w-32 animate-pulse rounded bg-muted" /><div className="h-16 w-full animate-pulse rounded bg-muted" /></CardContent></Card>
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -131,17 +151,23 @@ export default function Insights(): JSX.Element {
           <Card>
             <CardContent className="p-5">
               <p className="mb-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tasks per day</p>
-              <div className="flex h-24 items-end gap-1">
-                {stats.perDay.map((v, i) => (
-                  <div key={i} className="flex flex-1 flex-col items-center gap-1" title={stats.dayLabels[i]}>
-                    <div
-                      className={cn("w-full rounded-t", v === 0 ? "bg-muted" : "bg-primary")}
-                      style={{ height: `${v === 0 ? 3 : Math.max(8, (v / Math.max(...stats.perDay, 1)) * 88)}px` }}
-                    />
-                    {stats.dayLabels[i] && <span className="font-mono text-[9px] text-muted-foreground">{stats.dayLabels[i]}</span>}
-                  </div>
-                ))}
-              </div>
+              {stats.perDay.some((value) => value > 0) ? (
+                <div className="flex h-24 items-end gap-1" role="img" aria-label="Completed tasks per day">
+                  {stats.perDay.map((v, i) => (
+                    <div key={i} className="flex min-w-0 flex-1 flex-col items-center gap-1" title={stats.dayLabels[i]}>
+                      <div
+                        className={cn("w-full rounded-t", v === 0 ? "bg-muted" : "bg-primary")}
+                        style={{ height: `${v === 0 ? 3 : Math.max(8, (v / Math.max(...stats.perDay, 1)) * 88)}px` }}
+                      />
+                      {stats.dayLabels[i] && <span className="font-mono text-[9px] text-muted-foreground">{stats.dayLabels[i]}</span>}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex h-24 items-center justify-center rounded-lg border border-dashed border-border px-4 text-center text-sm text-muted-foreground">
+                  Completed tasks will appear here.
+                </div>
+              )}
             </CardContent>
           </Card>
 

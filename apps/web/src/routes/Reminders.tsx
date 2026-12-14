@@ -14,6 +14,7 @@ import { Sheet } from "../ui/sheet.js";
 import { Switch } from "../ui/switch.js";
 import { Callout } from "../ui/misc.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 const KINDS: Reminder["kind"][] = ["habit", "block", "goal", "journal", "review", "custom", "streak"];
 const WD = ["M", "T", "W", "T", "F", "S", "S"];
@@ -43,15 +44,22 @@ export default function Reminders(): JSX.Element {
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [permission, setPermission] = useState<string>("default");
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    setReminders((await db.reminders.orderBy("createdAt").toArray()).reverse());
-    if (typeof Notification !== "undefined") setPermission(Notification.permission);
+    try {
+      setReminders((await db.reminders.orderBy("createdAt").toArray()).reverse());
+      if (typeof Notification !== "undefined") setPermission(Notification.permission);
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Could not load reminders from this device.");
+    }
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    void refresh();
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   async function persist(next: Draft) {
     const row: Reminder = {
@@ -88,6 +96,12 @@ export default function Reminders(): JSX.Element {
       />
 
       <div className="space-y-4">
+        {loadError && (
+          <Callout tone="destructive">
+            Reminders could not be loaded: {loadError}
+            <Button variant="secondary" size="sm" className="mt-2" onClick={() => void refresh()}>Retry</Button>
+          </Callout>
+        )}
         {permission === "denied" && (
           <Callout tone="warning">
             Notifications are blocked in this browser. Allow them in the browser's site settings to receive reminders.
@@ -100,9 +114,9 @@ export default function Reminders(): JSX.Element {
           <Button variant="outline" size="sm" onClick={() => quickAdd("Sunday review 20:00", "review", 20 * 60, [7])}>+ Sunday review 20:00</Button>
         </div>
 
-        {reminders.length === 0 ? (
+        {!loadError && reminders.length === 0 ? (
           <EmptyState icon={Bell} title="No reminders yet" description="Add one with + New reminder, or use a quick-add preset." />
-        ) : (
+        ) : !loadError && (
           <Card>
             <CardContent className="p-2">
               <div className="divide-y divide-border">
@@ -128,8 +142,8 @@ export default function Reminders(): JSX.Element {
                           });
                         }}
                       >
-                        <p className="truncate text-sm font-medium">{r.title}</p>
-                        <p className="truncate font-mono text-xs text-muted-foreground">{sched ? describeReminder(sched, r.kind) : ""}</p>
+                        <p className="break-words text-sm font-medium leading-5">{r.title}</p>
+                        <p className="break-words font-mono text-xs leading-4 text-muted-foreground">{sched ? describeReminder(sched, r.kind) : ""}</p>
                       </button>
                       <Switch
                         checked={r.enabled}
@@ -162,7 +176,7 @@ export default function Reminders(): JSX.Element {
               <div className="flex flex-wrap gap-1.5">
                 {KINDS.map((k) => (
                   <button key={k} type="button" aria-pressed={draft.kind === k} onClick={() => setDraft({ ...draft, kind: k })}
-                    className={cn("rounded-full border px-3 py-1 text-xs font-medium", draft.kind === k ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground")}>
+                    className={cn("min-h-11 rounded-full border px-4 text-sm font-medium", draft.kind === k ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground")}>
                     {k}
                   </button>
                 ))}
@@ -171,9 +185,9 @@ export default function Reminders(): JSX.Element {
             <Field label="When">
               <div className="flex gap-1.5">
                 <button type="button" aria-pressed={draft.recurring} onClick={() => setDraft({ ...draft, recurring: true })}
-                  className={cn("rounded-full border px-3 py-1 text-xs font-medium", draft.recurring ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground")}>Recurring</button>
+                  className={cn("min-h-11 rounded-full border px-4 text-sm font-medium", draft.recurring ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground")}>Recurring</button>
                 <button type="button" aria-pressed={!draft.recurring} onClick={() => setDraft({ ...draft, recurring: false })}
-                  className={cn("rounded-full border px-3 py-1 text-xs font-medium", !draft.recurring ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground")}>Once</button>
+                  className={cn("min-h-11 rounded-full border px-4 text-sm font-medium", !draft.recurring ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground")}>Once</button>
               </div>
             </Field>
             {draft.recurring ? (
@@ -186,13 +200,13 @@ export default function Reminders(): JSX.Element {
                     <Input type="number" min={0} max={59} value={draft.timeMinutes % 60} onChange={(e) => setDraft({ ...draft, timeMinutes: Math.floor(draft.timeMinutes / 60) * 60 + (Number(e.target.value) || 0) })} />
                   </Field>
                 </div>
-                <div className="flex gap-1.5">
+                <div className="grid grid-cols-7 gap-1">
                   {[1, 2, 3, 4, 5, 6, 7].map((day, i) => {
                     const on = draft.weekdays.includes(day);
                     return (
                       <button key={day} type="button" aria-pressed={on} aria-label={`Weekday ${day}`}
                         onClick={() => setDraft({ ...draft, weekdays: on ? draft.weekdays.filter((x) => x !== day) : [...draft.weekdays, day] })}
-                        className={cn("flex size-9 items-center justify-center rounded-lg border text-xs font-bold", on ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground")}>
+                        className={cn("flex min-h-11 min-w-0 items-center justify-center rounded-lg border px-0 text-[11px] font-bold sm:text-xs", on ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground")}>
                         {WD[i]}
                       </button>
                     );

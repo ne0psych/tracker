@@ -12,6 +12,8 @@
 
 import { Hono } from "hono";
 import type { AppEnv, Env } from "./env.js";
+import { consumeRateLimit } from "./rate-limit.js";
+import { readBodyLimited } from "./request.js";
 
 interface PlatformDef {
   /** Upstream API origin. */
@@ -30,16 +32,12 @@ const PLATFORMS: Record<string, PlatformDef> = {
 };
 
 const HOURLY_LIMIT = 60;
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 export const bountyProxy = new Hono<AppEnv>();
 
 async function rateLimited(env: Env, ip: string, platform: string): Promise<boolean> {
-  const key = `rl:${platform}:${ip}:${Math.floor(Date.now() / 3_600_000)}`;
-  const current = Number((await env.RATE_LIMIT.get(key)) ?? "0");
-  if (current >= HOURLY_LIMIT) return true;
-  // KV is eventually consistent — fine for a single-user personal deployment.
-  await env.RATE_LIMIT.put(key, String(current + 1), { expirationTtl: 3600 });
-  return false;
+  return consumeRateLimit(env.DB, `bounty:${platform}:${ip}`, HOURLY_LIMIT);
 }
 
 bountyProxy.all("/:platform/*", async (c) => {
@@ -53,6 +51,7 @@ bountyProxy.all("/:platform/*", async (c) => {
     // Tokens live in the client vault; the proxy never stores them.
     return c.json({ error: "missing_authorization" }, 401);
   }
+  if (auth.length > 8192 || /[\r\n]/.test(auth)) return c.json({ error: "invalid_authorization" }, 400);
   const ip =
     c.req.header("CF-Connecting-IP") ??
     c.req.header("X-Forwarded-For") ??
@@ -70,7 +69,8 @@ bountyProxy.all("/:platform/*", async (c) => {
     "User-Agent": "ne0-tracker-pwa",
     ...def.extraHeaders,
   };
-  const body = await c.req.arrayBuffer();
+  const body = await readBodyLimited(c.req.raw, MAX_BODY_BYTES);
+  if (!body) return c.json({ error: "bad_size" }, 413);
   if (body.byteLength > 0) {
     headers["Content-Type"] = c.req.header("Content-Type") ?? "application/json";
   }
@@ -81,6 +81,7 @@ bountyProxy.all("/:platform/*", async (c) => {
       method: c.req.method,
       headers,
       body: body.byteLength > 0 ? body : undefined,
+      signal: AbortSignal.timeout(15_000),
     });
     // Forward status + payload; strip any upstream set-cookie/credential echo.
     const res = new Response(upstream.body, upstream);

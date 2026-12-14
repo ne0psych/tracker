@@ -7,7 +7,7 @@
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "deploy": "wrangler deploy",
-    "provision": "wrangler d1 create tracker-db && wrangler kv namespace create CACHE && wrangler kv namespace create RATE_LIMIT && wrangler r2 bucket create tracker-sync-blobs"
+    "provision": "wrangler d1 create tracker-db && wrangler r2 bucket create tracker-sync-blobs"
   },
   "dependencies": {
     "hono": "^4.9.0"

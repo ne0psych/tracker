@@ -9,6 +9,7 @@ import { Button } from "../ui/button.js";
 import { Card, CardContent } from "../ui/card.js";
 import { Input } from "../ui/input.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 interface DirHandleLike {
   name: string;
@@ -37,8 +38,9 @@ export default function Library(): JSX.Element {
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   async function pickAndIndex() {
     if (!pickerRef.current) {
@@ -109,12 +111,12 @@ export default function Library(): JSX.Element {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="mb-4 flex flex-wrap items-center gap-2">
         <Input type="search" placeholder="Search files…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search files" className="max-w-xs" />
         <Button variant="ghost" size="icon" aria-label="Re-index" disabled={indexing} onClick={pickAndIndex}>
           <RefreshCcw className={cn("size-4", indexing && "animate-spin")} />
         </Button>
-        <div className="ml-auto flex gap-1.5">
+        <div className="ml-auto flex flex-wrap gap-1.5">
           {FILTERS.map((f) => (
             <button
               key={f}
@@ -122,7 +124,7 @@ export default function Library(): JSX.Element {
               aria-pressed={filter === f}
               onClick={() => setFilter(f)}
               className={cn(
-                "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                "min-h-11 rounded-full border px-4 text-sm font-medium transition-colors",
                 filter === f ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground",
               )}
             >
@@ -148,7 +150,7 @@ export default function Library(): JSX.Element {
                 <div key={i.id} className="flex items-center gap-3 px-2 py-3">
                   <Badge variant="outline" className="w-12 justify-center font-mono uppercase">{i.ext}</Badge>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{i.name}</p>
+                    <p className="break-words text-sm font-medium leading-5">{i.name}</p>
                     <p className="font-mono text-xs text-muted-foreground">{(i.sizeBytes / 1024).toFixed(0)} KB · {new Date(i.lastModified).toLocaleDateString()}</p>
                   </div>
                   {i.ext !== "pdf" && <Button variant="secondary" size="sm" onClick={() => read(i)}>Read</Button>}

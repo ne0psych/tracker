@@ -112,7 +112,7 @@ export default function LockScreen({ onUnlock }: { onUnlock: () => void }): JSX.
           {busy ? "Waiting for verification…" : "Unlock"}
         </Button>
         {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
-        <p className="mt-8 text-xs text-muted-foreground">offline · local data only</p>
+        <p className="mt-8 max-w-xs text-sm leading-5 text-muted-foreground">Your workspace is stored on this device. If sync is enabled, other signed-in devices receive an encrypted copy.</p>
       </div>
     </div>
   );

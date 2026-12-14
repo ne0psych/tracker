@@ -67,7 +67,7 @@ describe("schedule mapping", () => {
     expect(everyN.everyN).toBe(3);
     expect(everyN.anchor).toBe("2026-11-07");
     expect(mapSchedule(undefined)).toBe("daily");
-    expect(mapSchedule("garbage")).toBe("daily");
+    expect(mapSchedule("garbage")).toBe(JSON.stringify({ weekdays: [] }));
   });
 });
 
@@ -90,8 +90,8 @@ describe("pack normalization", () => {
   });
 
   it("maps phases and roadmap-ish entries into topics", () => {
+    expect(normalized.phases[0]).toMatchObject({ title: "Enumeration", tag: "Stage 1", planId: "oscp-plan" });
     const titles = normalized.topics.map((t) => t.title);
-    expect(titles).toContain("Stage 1 · Enumeration (Nov)");
     expect(titles).toContain("Enumeration grind (Nov 7–30)");
   });
 
@@ -111,9 +111,9 @@ describe("pack normalization", () => {
     expect(labs.title).toBe("[BSCP] Office · Labs");
   });
 
-  it("warns that weekday template rules import as daily blocks", () => {
-    expect(normalized.warnings.some((w) => w.includes("every-day blocks"))).toBe(true);
-    expect(normalized.warnings.some((w) => w.includes("Tracks"))).toBe(true);
+  it("preserves weekday template rules and track names on imported blocks", () => {
+    expect(normalized.blocks[0]!.scheduleJson).toBe(JSON.stringify({ weekdays: [1, 4, 5] }));
+    expect(normalized.blocks[1]!.title).toBe("[BSCP] Office · Labs");
   });
 
   it("maps Android habit colors + schedules", () => {

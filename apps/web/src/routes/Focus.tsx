@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
-import { toDateKey } from "@ne0/domain";
+import { localDateKey } from "@ne0/domain";
 import { Pause, Play, Timer as TimerIcon } from "lucide-react";
 import { db, uuid, type FocusSession } from "../db/db.js";
 import { recomputeDayPoints } from "../data/points.js";
@@ -17,6 +17,7 @@ import { Field, Input } from "../ui/input.js";
 import { Ring } from "../ui/misc.js";
 import { Sheet } from "../ui/sheet.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 type WakeLockSentinel = { release: () => Promise<void> };
 
@@ -36,28 +37,33 @@ export default function Focus(): JSX.Element {
 
   const refresh = useCallback(async () => {
     const running = await db.focusSessions.where("state").equals("running").toArray();
-    setSession(running.sort((a, b) => b.startAt - a.startAt)[0] ?? null);
+    const current = running.sort((a, b) => b.startAt - a.startAt)[0] ?? null;
+    setSession(current);
+    setPaused(current?.pausedAt !== undefined);
     setHabits((await allHabits()).map((h) => ({ id: h.id, name: h.name })));
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   useEffect(() => {
     if (!session) return;
     const end = session.startAt + session.plannedMinutes * 60_000;
     const tick = () => {
-      const now = Date.now();
-      setRemaining(Math.max(0, end - now));
+      const now = session.pausedAt ?? Date.now();
+      const remainingNow = Math.max(0, end - now);
+      setRemaining(remainingNow);
       setElapsedMin(Math.floor((now - session.startAt) / 60_000));
-      if (end - now <= 0) void finish("completed");
+      if (session.pausedAt === undefined && remainingNow <= 0) void finish("completed");
     };
     tick();
+    if (session.pausedAt !== undefined) return;
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.id]);
+  }, [session?.id, session?.startAt, session?.plannedMinutes, session?.pausedAt]);
 
   useEffect(() => {
     const nav = navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<WakeLockSentinel> } };
@@ -86,12 +92,12 @@ export default function Focus(): JSX.Element {
   async function finish(state: "completed" | "canceled" | "interrupted") {
     if (!session) return;
     const actual = state === "completed" || state === "interrupted"
-      ? Math.max(1, Math.round((Date.now() - session.startAt) / 60_000))
+      ? Math.max(1, Math.round(((session.pausedAt ?? Date.now()) - session.startAt) / 60_000))
       : 0;
     await db.focusSessions.update(session.id, { state, actualMinutes: actual });
     if (state === "completed") {
       navigator.vibrate?.(100);
-      await recomputeDayPoints(toDateKey(new Date()));
+      await recomputeDayPoints(localDateKey(new Date()));
     }
     setSession(null);
     setPaused(false);
@@ -100,13 +106,17 @@ export default function Focus(): JSX.Element {
   async function togglePause() {
     if (!session) return;
     if (!paused) {
-      (session as FocusSession & { pausedAt?: number }).pausedAt = Date.now();
+      const pausedAt = Date.now();
+      await db.focusSessions.update(session.id, { pausedAt });
+      setSession({ ...session, pausedAt });
       setPaused(true);
     } else {
-      const p = (session as FocusSession & { pausedAt?: number }).pausedAt ?? Date.now();
+      const p = session.pausedAt ?? Date.now();
       const shifted = session.startAt + (Date.now() - p);
-      await db.focusSessions.update(session.id, { startAt: shifted, state: "running" });
-      setSession({ ...session, startAt: shifted, state: "running" });
+      const { pausedAt: _pausedAt, ...resumed } = session;
+      const next = { ...resumed, startAt: shifted, state: "running" as const };
+      await db.focusSessions.put(next);
+      setSession(next);
       setPaused(false);
     }
   }
@@ -132,7 +142,7 @@ export default function Focus(): JSX.Element {
                       aria-pressed={minutes === m}
                       onClick={() => setMinutes(m)}
                       className={cn(
-                        "rounded-lg border px-4 py-2 text-sm font-semibold transition-colors",
+                        "min-h-11 rounded-lg border px-4 text-sm font-semibold transition-colors",
                         minutes === m ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground hover:border-primary/40",
                       )}
                     >
@@ -145,12 +155,12 @@ export default function Focus(): JSX.Element {
                   <Field label="Track">
                     <div className="flex flex-wrap gap-1.5">
                       <button type="button" aria-pressed={trackId === null} onClick={() => setTrackId(null)}
-                        className={cn("rounded-full border px-3 py-1 text-xs font-medium", trackId === null ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground")}>
+                        className={cn("min-h-11 rounded-full border px-4 text-sm font-medium", trackId === null ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground")}>
                         No track
                       </button>
                       {habits.map((h) => (
                         <button key={h.id} type="button" aria-pressed={trackId === h.id} onClick={() => setTrackId(h.id)}
-                          className={cn("rounded-full border px-3 py-1 text-xs font-medium", trackId === h.id ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground")}>
+                          className={cn("min-h-11 max-w-full break-words rounded-full border px-4 text-sm font-medium", trackId === h.id ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground")}>
                           {h.name}
                         </button>
                       ))}

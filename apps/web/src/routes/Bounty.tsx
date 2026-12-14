@@ -16,6 +16,7 @@ import { Field, Input } from "../ui/input.js";
 import { Callout } from "../ui/misc.js";
 import { Sheet } from "../ui/sheet.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 const STATUSES: BountyStatus[] = [
   "pending_triage", "info_required", "triaged", "in_progress", "accepted",
@@ -57,8 +58,9 @@ export default function Bounty(): JSX.Element {
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -96,7 +98,7 @@ export default function Bounty(): JSX.Element {
   }
 
   return (
-    <Page wide>
+    <Page>
       <PageHeader
         title="Bounty tracker"
         description="Every finding, submission and payout across platforms."
@@ -124,18 +126,22 @@ export default function Bounty(): JSX.Element {
               <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Bounties earned</p>
               <p className="font-mono text-2xl font-bold text-primary">{stats.bounties}</p>
             </div>
-            <div className="flex h-12 items-end gap-1.5">
-              {SEV_BARS.map((k) => {
-                const n = reports.filter((r) => r.severity === k).length;
-                const max = Math.max(...reports.map((r) => reports.filter((x) => x.severity === r.severity).length), 1);
-                return (
-                  <div key={k} className="flex flex-col items-center gap-1">
-                    <div className={cn("w-6 rounded-t", SEV_COLORS[k]?.split(" ")[0]?.replace("text-", "bg-") ?? "bg-muted")} style={{ height: `${Math.max(3, (n / max) * 44)}px` }} title={`${k}: ${n}`} />
-                    <span className="font-mono text-[9px] uppercase text-muted-foreground">{k[0]}</span>
-                  </div>
-                );
-              })}
-            </div>
+            {reports.length === 0 ? (
+              <p className="max-w-40 text-right text-xs leading-4 text-muted-foreground">Severity chart appears after your first report.</p>
+            ) : (
+              <div className="flex h-12 shrink-0 items-end gap-1.5" role="img" aria-label="Reports by severity">
+                {SEV_BARS.map((k) => {
+                  const n = reports.filter((r) => r.severity === k).length;
+                  const max = Math.max(...reports.map((r) => reports.filter((x) => x.severity === r.severity).length), 1);
+                  return (
+                    <div key={k} className="flex flex-col items-center gap-1">
+                      <div className={cn("w-6 rounded-t", SEV_COLORS[k]?.split(" ")[0]?.replace("text-", "bg-") ?? "bg-muted")} style={{ height: `${Math.max(3, (n / max) * 44)}px` }} title={`${k}: ${n}`} />
+                      <span className="font-mono text-[9px] uppercase text-muted-foreground">{k[0]}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -175,8 +181,8 @@ export default function Bounty(): JSX.Element {
                   <button key={r.id} type="button" className="flex w-full items-center gap-3 px-2 py-3 text-left transition-colors hover:bg-accent/50" onClick={() => navigate(`/bounty/${r.id}`)}>
                     <span className="w-9 shrink-0 rounded-md bg-muted py-1.5 text-center font-mono text-[10px] font-bold">{platformLetter(r.platform)}</span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{r.title}</p>
-                      <p className="truncate font-mono text-xs text-muted-foreground">
+                      <p className="break-words text-sm font-medium leading-5">{r.title}</p>
+                      <p className="break-words font-mono text-xs leading-4 text-muted-foreground">
                         {r.severity} · {r.status.replace("_", " ")}{r.bountyAmount ? ` · ${r.bountyAmount.toLocaleString()} ${r.currency ?? ""}` : ""}
                       </p>
                     </div>
@@ -204,11 +210,11 @@ export default function Bounty(): JSX.Element {
             <Field label="Report ref (platform-native id)"><Input value={manual.reportRef ?? ""} onChange={(e) => setManual({ ...manual, reportRef: e.target.value })} /></Field>
             <Field label="Title"><Input value={manual.title ?? ""} onChange={(e) => setManual({ ...manual, title: e.target.value })} /></Field>
             <Field label="URL"><Input value={manual.url ?? ""} onChange={(e) => setManual({ ...manual, url: e.target.value || undefined })} /></Field>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Bounty"><Input type="number" value={manual.bountyAmount ?? ""} onChange={(e) => setManual({ ...manual, bountyAmount: e.target.value ? Number(e.target.value) : undefined })} /></Field>
               <Field label="Currency"><Input value={manual.currency ?? ""} onChange={(e) => setManual({ ...manual, currency: e.target.value || undefined })} /></Field>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Program"><Input value={manual.program ?? ""} onChange={(e) => setManual({ ...manual, program: e.target.value || undefined })} /></Field>
               <Field label="Asset"><Input value={manual.asset ?? ""} onChange={(e) => setManual({ ...manual, asset: e.target.value || undefined })} /></Field>
             </div>
@@ -275,7 +281,7 @@ function FilterChip({ label, active, onClick }: { label: string; active: boolean
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+        "min-h-11 rounded-full border px-4 text-sm font-medium transition-colors",
         active ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground",
       )}
     >

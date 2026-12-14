@@ -6,7 +6,7 @@ import { VitePWA } from "vite-plugin-pwa";
 /**
  * PWA platform integration — guide §9.
  * Precache the full shell (fonts included once bundled); navigation fallback
- * serves the SPA offline; NO runtime data caching (there are no data calls — P2).
+ * serves the SPA offline; API and personal workspace data are never runtime-cached.
  */
 export default defineConfig({
   plugins: [
@@ -14,7 +14,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: "autoUpdate", // silent updates — no in-app prompt UI
-      includeAssets: ["favicon.svg"],
+      includeAssets: ["favicon.svg", "icon-192.png", "icon-512.png", "icon-maskable.png"],
       manifest: {
         name: "Ne0 — personal OS",
         short_name: "Ne0",
@@ -26,6 +26,9 @@ export default defineConfig({
         background_color: "#0a0a0a",
         theme_color: "#0a0a0a",
         icons: [
+          { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "/icon-maskable.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
           { src: "/icon-192.svg", sizes: "192x192", type: "image/svg+xml", purpose: "any" },
           { src: "/icon-512.svg", sizes: "512x512", type: "image/svg+xml", purpose: "any" },
           { src: "/icon-maskable.svg", sizes: "512x512", type: "image/svg+xml", purpose: "maskable" },
@@ -39,7 +42,7 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: "/index.html",
-        globPatterns: ["**/*.{js,css,html,svg,woff2}"],
+        globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
         cleanupOutdatedCaches: true,
       },
     }),

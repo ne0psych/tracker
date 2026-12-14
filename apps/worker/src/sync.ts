@@ -1,6 +1,6 @@
 /**
- * Sync BFF (guide §8.3) — the server stores ONLY opaque E2EE blobs plus sync
- * metadata. No plaintext user data ever reaches this code. Auth: bearer sync
+ * Sync BFF (guide §8.3) — the server stores encrypted snapshots plus sync
+ * metadata. Auth: bearer sync
  * token (32B random, stored SHA-256-hashed in D1). Blob size capped at 8 MB.
  *
  * Note on accounts: the guide's full design registers passkeys with the BFF.
@@ -11,6 +11,8 @@
 
 import { Hono } from "hono";
 import type { AppEnv, Env } from "./env.js";
+import { consumeRateLimit } from "./rate-limit.js";
+import { readBodyLimited, readJsonObject } from "./request.js";
 
 const MAX_BLOB_BYTES = 8 * 1024 * 1024;
 
@@ -20,11 +22,7 @@ async function sha256Hex(input: string): Promise<string> {
 }
 
 async function rateLimited(env: Env, key: string, limit: number): Promise<boolean> {
-  const k = `srl:${key}:${Math.floor(Date.now() / 3_600_000)}`;
-  const current = Number((await env.RATE_LIMIT.get(k)) ?? "0");
-  if (current >= limit) return true;
-  await env.RATE_LIMIT.put(k, String(current + 1), { expirationTtl: 3600 });
-  return false;
+  return consumeRateLimit(env.DB, key, limit);
 }
 
 async function tokenAuth(c: { req: { header: (k: string) => string | undefined }; env: Env }): Promise<string | null> {
@@ -51,8 +49,8 @@ syncApi.use("*", async (c, next) => {
 });
 
 // Register a sync token, bound to the signed-in user (gate middleware sets it).
-// Also issues the per-user sync key (created once, reused by every device of
-// that user) so any device can decrypt the user's own synced blobs.
+// Issues only a revocable device token. The shared data key is client-generated
+// and is stored server-side only as a passphrase-wrapped envelope.
 syncApi.post("/register", async (c) => {
   const userId = c.get("userId");
   if (!userId) return c.json({ error: "unauthorized" }, 401);
@@ -60,23 +58,66 @@ syncApi.post("/register", async (c) => {
   if (await rateLimited(c.env, `reg:${ip}`, 5)) {
     return c.json({ error: "rate_limited" }, 429);
   }
-  let syncKey = await c.env.DB.prepare("SELECT key_hex FROM sync_keys WHERE user_id = ?").bind(userId).first<{ key_hex: string }>();
-  if (!syncKey) {
-    const hex = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    await c.env.DB.prepare("INSERT INTO sync_keys (user_id, key_hex, created_at) VALUES (?, ?, ?)").bind(userId, hex, Date.now()).run();
-    syncKey = { key_hex: hex };
-  }
   const token = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const hash = await sha256Hex(token);
   await c.env.DB.prepare("INSERT INTO sync_tokens (token_hash, label, user_id, created_at) VALUES (?, ?, ?, ?)")
     .bind(hash, "primary", userId, Date.now())
     .run();
-  return c.json({ token, syncKey: syncKey.key_hex }, 201, { "Cache-Control": "no-store" });
+  return c.json({ token }, 201, { "Cache-Control": "no-store" });
+});
+
+syncApi.get("/key", async (c) => {
+  const userId = c.get("syncUserId");
+  const envelope = await c.env.DB.prepare(
+    "SELECT salt_b64, kdf_json, wrapped_iv, wrapped_ct FROM sync_key_envelopes WHERE user_id = ?",
+  ).bind(userId).first<{ salt_b64: string; kdf_json: string; wrapped_iv: string; wrapped_ct: string }>();
+  const legacy = await c.env.DB.prepare("SELECT key_hex FROM sync_keys WHERE user_id = ?").bind(userId).first<{ key_hex: string }>();
+  if (!envelope) return c.json({ envelope: null, legacyKeyExists: !!legacy, legacyKey: legacy?.key_hex ?? null }, { "Cache-Control": "no-store" } as never);
+  let kdf: unknown;
+  try { kdf = JSON.parse(envelope.kdf_json); } catch { return c.json({ error: "invalid_key_envelope" }, 500); }
+  return c.json({
+    envelope: { saltB64: envelope.salt_b64, kdf, wrapped: { iv: envelope.wrapped_iv, ct: envelope.wrapped_ct } },
+    legacyKeyExists: !!legacy,
+    legacyKey: null,
+  }, { "Cache-Control": "no-store" } as never);
+});
+
+syncApi.put("/key", async (c) => {
+  const userId = c.get("syncUserId");
+  if (await rateLimited(c.env, `key:${userId}`, 5)) return c.json({ error: "rate_limited" }, 429);
+  const contentLength = Number(c.req.header("Content-Length"));
+  if (Number.isFinite(contentLength) && contentLength > 4096) return c.json({ error: "bad_size" }, 413);
+  const body = await readJsonObject<{ saltB64?: unknown; kdf?: unknown; wrapped?: { iv?: unknown; ct?: unknown } }>(c.req.raw, 4096);
+  if (!body) return c.json({ error: "invalid_json" }, 400);
+  if (typeof body.saltB64 !== "string" || typeof body.wrapped?.iv !== "string" || typeof body.wrapped?.ct !== "string") {
+    return c.json({ error: "invalid_key_envelope" }, 400);
+  }
+  let salt: string;
+  let iv: string;
+  let ct: string;
+  try {
+    salt = atob(body.saltB64);
+    iv = atob(body.wrapped.iv);
+    ct = atob(body.wrapped.ct);
+  } catch { return c.json({ error: "invalid_key_envelope" }, 400); }
+  const kdf = body.kdf as { algo?: unknown; m?: unknown; t?: unknown; p?: unknown } | null;
+  if (salt.length !== 16 || iv.length !== 12 || ct.length !== 48 ||
+      !kdf || kdf.algo !== "argon2id" || kdf.m !== 65536 || kdf.t !== 3 || kdf.p !== 1) {
+    return c.json({ error: "invalid_key_envelope" }, 400);
+  }
+  const now = Date.now();
+  const saved = await c.env.DB.prepare(
+    "INSERT INTO sync_key_envelopes (user_id, salt_b64, kdf_json, wrapped_iv, wrapped_ct, created_at, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO NOTHING",
+  ).bind(userId, body.saltB64, JSON.stringify(kdf), body.wrapped.iv, body.wrapped.ct, now, now).run();
+  if ((saved.meta.changes ?? 0) !== 1) return c.json({ error: "key_already_configured" }, 409);
+  await c.env.DB.prepare("DELETE FROM sync_keys WHERE user_id = ?").bind(userId).run();
+  return c.json({ ok: true });
 });
 
 // Revoke all tokens (account deletion equivalent).
 syncApi.delete("/tokens", async (c) => {
-  await c.env.DB.prepare("DELETE FROM sync_tokens").run();
+  await c.env.DB.prepare("DELETE FROM sync_tokens WHERE user_id = ?").bind(c.get("syncUserId")).run();
   return c.json({ ok: true });
 });
 
@@ -92,21 +133,36 @@ syncApi.put("/push/:deviceId", async (c) => {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(deviceId)) {
     return c.json({ error: "bad_device_id" }, 400);
   }
-  const body = await c.req.arrayBuffer();
-  if (body.byteLength === 0 || body.byteLength > MAX_BLOB_BYTES) {
+  const body = await readBodyLimited(c.req.raw, MAX_BLOB_BYTES);
+  if (!body || body.byteLength === 0) {
     return c.json({ error: "bad_size" }, 413);
   }
-  const blob = JSON.parse(new TextDecoder().decode(body)) as { ciphertext?: unknown };
-  if (typeof blob.ciphertext !== "string") {
-    // The server enforces the E2EE envelope shape — never accepts plaintext dumps.
-    return c.json({ error: "not_an_e2ee_blob" }, 400);
+  let blob: { v?: unknown; deviceId?: unknown; iv?: unknown; ciphertext?: unknown };
+  try {
+    blob = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body)) as typeof blob;
+  } catch {
+    return c.json({ error: "invalid_json" }, 400);
   }
-  await c.env.BLOBS.put(`blobs/${deviceId}`, body);
-  await c.env.DB.prepare(
-    "INSERT INTO sync_blobs (device_id, updated_at, size, user_id) VALUES (?, ?, ?, ?) ON CONFLICT(device_id) DO UPDATE SET updated_at = excluded.updated_at, size = excluded.size, user_id = excluded.user_id",
+  if (blob.v !== 3 || blob.deviceId !== deviceId || typeof blob.iv !== "string" || typeof blob.ciphertext !== "string") {
+    return c.json({ error: "invalid_encrypted_snapshot" }, 400);
+  }
+  try {
+    if (atob(blob.iv).length !== 12 || atob(blob.ciphertext).length < 16) return c.json({ error: "invalid_encrypted_snapshot" }, 400);
+  } catch {
+    return c.json({ error: "invalid_encrypted_snapshot" }, 400);
+  }
+  // Write under the user namespace first. If metadata registration fails, only
+  // an inaccessible orphan remains; a colliding device id cannot overwrite a
+  // different user's object.
+  const userId = c.get("syncUserId")!;
+  const objectKey = `blobs/${userId}/${deviceId}`;
+  await c.env.BLOBS.put(objectKey, body);
+  const result = await c.env.DB.prepare(
+    "INSERT INTO sync_blobs (device_id, updated_at, size, user_id) VALUES (?, ?, ?, ?) ON CONFLICT(device_id) DO UPDATE SET updated_at = excluded.updated_at, size = excluded.size WHERE sync_blobs.user_id = excluded.user_id",
   )
-    .bind(deviceId, Date.now(), body.byteLength, c.get("syncUserId"))
+    .bind(deviceId, Date.now(), body.byteLength, userId)
     .run();
+  if ((result.meta.changes ?? 0) === 0) return c.json({ error: "device_id_in_use" }, 409);
   return c.json({ ok: true });
 });
 
@@ -117,15 +173,31 @@ syncApi.get("/pull/:deviceId", async (c) => {
   }
   const meta = await c.env.DB.prepare("SELECT user_id FROM sync_blobs WHERE device_id = ?").bind(deviceId).first<{ user_id: string | null }>();
   if (!meta || meta.user_id !== c.get("syncUserId")) return c.json({ error: "not_found" }, 404);
-  const obj = await c.env.BLOBS.get(`blobs/${deviceId}`);
+  const obj = await c.env.BLOBS.get(`blobs/${c.get("syncUserId")}/${deviceId}`) ??
+    await c.env.BLOBS.get(`blobs/${deviceId}`); // legacy path during rollout
   if (!obj) return c.json({ error: "not_found" }, 404);
   return new Response(obj.body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 });
 
 syncApi.delete("/device/:deviceId", async (c) => {
   const deviceId = c.req.param("deviceId");
-  await c.env.BLOBS.delete(`blobs/${deviceId}`);
+  const owned = await c.env.DB.prepare("SELECT 1 FROM sync_blobs WHERE device_id = ? AND user_id = ?")
+    .bind(deviceId, c.get("syncUserId")).first();
+  if (!owned) return c.json({ error: "not_found" }, 404);
   await c.env.DB.prepare("DELETE FROM sync_blobs WHERE device_id = ? AND user_id = ?").bind(deviceId, c.get("syncUserId")).run();
+  await Promise.all([
+    c.env.BLOBS.delete(`blobs/${c.get("syncUserId")}/${deviceId}`),
+    c.env.BLOBS.delete(`blobs/${deviceId}`),
+  ]);
+  return c.json({ ok: true });
+});
+
+// Revoke only the bearer token used by this device; other devices keep syncing.
+syncApi.delete("/token", async (c) => {
+  const authorization = c.req.header("Authorization") ?? "";
+  const hash = await sha256Hex(authorization.slice(7));
+  await c.env.DB.prepare("DELETE FROM sync_tokens WHERE token_hash = ? AND user_id = ?")
+    .bind(hash, c.get("syncUserId")).run();
   return c.json({ ok: true });
 });
 

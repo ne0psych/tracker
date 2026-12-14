@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ChevronRight, Plus, Trash2 } from "lucide-react";
-import { computeStreak, toDateKey } from "@ne0/domain";
+import { ArrowLeft, ArrowUp, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { computeStreak, localDateKey } from "@ne0/domain";
 import { db, uuid, type Page as PageRow, type PageWidget } from "../db/db.js";
 import { blocksForDate, habitsDueOn, tasksForDate } from "../data/queries.js";
 import { loadStreakSettings, todayProgress } from "../data/points.js";
@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../ui/card.js";
 import { Field, Input } from "../ui/input.js";
 import { Sheet } from "../ui/sheet.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 const ICONS: { key: PageRow["iconKey"]; label: string; char: string }[] = [
   { key: "star", label: "Star", char: "★" },
@@ -35,8 +36,9 @@ export default function Pages(): JSX.Element {
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   return (
     <Page>
@@ -56,8 +58,8 @@ export default function Pages(): JSX.Element {
                 const icon = ICONS.find((i) => i.key === p.iconKey) ?? ICONS[0];
                 return (
                   <button key={p.id} type="button" className="flex w-full items-center gap-3 px-2 py-3 text-left transition-colors hover:bg-accent/50" onClick={() => navigate(`/pages/${p.id}`)}>
-                    <span className="flex size-9 items-center justify-center rounded-lg bg-primary/15 text-lg text-primary">{icon!.char}</span>
-                    <span className="flex-1 truncate text-sm font-medium">{p.title}</span>
+                    <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-lg text-primary">{icon!.char}</span>
+                    <span className="min-w-0 flex-1 break-words text-left text-sm font-medium leading-5">{p.title}</span>
                     <ChevronRight className="size-4 text-muted-foreground" />
                   </button>
                 );
@@ -125,7 +127,7 @@ export function PageDetail(): JSX.Element {
     parked: { id: string; text: string }[];
   } | null>(null);
 
-  const today = toDateKey(new Date());
+  const today = localDateKey(new Date());
 
   const refresh = useCallback(async () => {
     if (!pageId) return;
@@ -155,8 +157,9 @@ export function PageDetail(): JSX.Element {
   }, [pageId, today]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   if (!page || !data) return <div className="p-6" />;
   const icon = ICONS.find((i) => i.key === page.iconKey) ?? ICONS[0]!;
@@ -164,7 +167,7 @@ export function PageDetail(): JSX.Element {
   return (
     <Page>
       <button type="button" onClick={() => navigate("/pages")} className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground">
-        ← Pages
+        <ArrowLeft className="size-4" aria-hidden="true" /> Pages
       </button>
       <PageHeader title={`${icon!.char}  ${page.title}`} />
 
@@ -183,14 +186,14 @@ export function PageDetail(): JSX.Element {
                 )}
                 {w.widgetType === "schedule" && (
                   data.blocks.length === 0 ? <p className="text-sm text-muted-foreground">Nothing scheduled.</p> :
-                  <div className="space-y-1">{data.blocks.slice(0, 5).map((b) => <p key={b.id} className={cn("truncate text-sm", b.done && "text-muted-foreground line-through")}>{b.title}</p>)}</div>
+                  <div className="space-y-1">{data.blocks.slice(0, 5).map((b) => <p key={b.id} className={cn("break-words text-sm leading-5", b.done && "text-muted-foreground line-through")}>{b.title}</p>)}</div>
                 )}
                 {w.widgetType === "tasks" && (
                   <div className="space-y-1">
                     {data.tasks.slice(0, 6).map((t) => (
                       <label key={t.id} className="flex cursor-pointer items-center gap-2 text-sm">
                         <input type="checkbox" checked={t.done} onChange={async () => { await toggleTask(t); refresh(); }} className="size-4 rounded border-input accent-[var(--primary)]" aria-label={t.title} />
-                        <span className={cn("truncate", t.done && "text-muted-foreground line-through")}>{t.title}</span>
+                        <span className={cn("min-w-0 flex-1 break-words", t.done && "text-muted-foreground line-through")}>{t.title}</span>
                       </label>
                     ))}
                     {data.tasks.length === 0 && <p className="text-sm text-muted-foreground">No tasks today.</p>}
@@ -201,7 +204,7 @@ export function PageDetail(): JSX.Element {
                     {data.habits.map((h) => (
                       <label key={h.id} className="flex cursor-pointer items-center gap-2 text-sm">
                         <input type="checkbox" checked={data.loggedIds.has(h.id)} onChange={async () => { await setHabitLog(h.id, today, data.loggedIds.has(h.id) ? null : 2); refresh(); }} className="size-4 rounded border-input accent-[var(--primary)]" aria-label={h.name} />
-                        <span className={cn("truncate", data.loggedIds.has(h.id) && "text-muted-foreground line-through")}>{h.name}</span>
+                        <span className={cn("min-w-0 flex-1 break-words", data.loggedIds.has(h.id) && "text-muted-foreground line-through")}>{h.name}</span>
                       </label>
                     ))}
                     {data.habits.length === 0 && <p className="text-sm text-muted-foreground">Nothing due today.</p>}
@@ -209,7 +212,7 @@ export function PageDetail(): JSX.Element {
                 )}
                 {w.widgetType === "later" && (
                   data.parked.length === 0 ? <p className="text-sm text-muted-foreground">Nothing parked.</p> :
-                  <div className="space-y-1">{data.parked.map((i) => <p key={i.id} className="truncate text-sm text-muted-foreground">· {i.text}</p>)}</div>
+                  <div className="space-y-1">{data.parked.map((i) => <p key={i.id} className="break-words text-sm leading-5 text-muted-foreground">· {i.text}</p>)}</div>
                 )}
               </CardContent>
             </Card>
@@ -234,7 +237,7 @@ export function PageDetail(): JSX.Element {
                     await db.pageWidgets.update(w.id, { orderIndex: prev.orderIndex });
                     await db.pageWidgets.update(prev.id, { orderIndex: w.orderIndex });
                     refresh();
-                  }}>↑</Button>
+                  }}><ArrowUp className="size-4" aria-hidden="true" /></Button>
                   <Button variant="ghost" size="icon" aria-label={`Remove ${w.widgetType}`} onClick={async () => { await db.pageWidgets.delete(w.id); refresh(); }}>
                     <Trash2 />
                   </Button>

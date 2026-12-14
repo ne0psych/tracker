@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { addDays, isDueOn, toDateKey } from "@ne0/domain";
+import { addDays, isDueOn, localDateKey } from "@ne0/domain";
 import { Check, ChevronRight, CircleCheck, Plus } from "lucide-react";
 import { db, uuid, type Habit } from "../db/db.js";
 import { allHabits, parseSchedule } from "../data/queries.js";
@@ -15,6 +15,7 @@ import { Field, Input } from "../ui/input.js";
 import { Segmented } from "../ui/tabs.js";
 import { Sheet } from "../ui/sheet.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 export const TRACK_KEYS = ["slate", "green", "blue", "purple", "amber", "pink", "orange"] as const;
 export type TrackKey = (typeof TRACK_KEYS)[number];
@@ -54,7 +55,7 @@ export function draftFrom(h?: Habit): Draft {
 export function scheduleJsonOf(d: Draft): string {
   if (d.mode === "daily") return "daily";
   if (d.mode === "weekdays") return JSON.stringify({ weekdays: d.weekdays });
-  return JSON.stringify({ everyN: d.everyN, anchor: toDateKey(new Date()) });
+  return JSON.stringify({ everyN: d.everyN, anchor: localDateKey(new Date()) });
 }
 
 function habitStreak(h: Habit, logSet: Set<string>, today: string): number {
@@ -116,7 +117,7 @@ export function HabitEditor({
         />
       </Field>
       {draft.mode === "weekdays" && (
-        <div className="flex gap-1.5">
+        <div className="grid grid-cols-7 gap-1">
           {[1, 2, 3, 4, 5, 6, 7].map((d, i) => {
             const on = draft.weekdays.includes(d);
             return (
@@ -130,7 +131,7 @@ export function HabitEditor({
                   weekdays: on ? draft.weekdays.filter((x) => x !== d) : [...draft.weekdays, d],
                 })}
                 className={cn(
-                  "flex size-9 items-center justify-center rounded-lg border text-xs font-bold transition-colors",
+                  "flex min-h-11 min-w-0 items-center justify-center rounded-lg border px-0 text-xs font-bold transition-colors",
                   on ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground",
                 )}
               >
@@ -184,7 +185,7 @@ export default function Habits(): JSX.Element {
   const [logDates, setLogDates] = useState<Map<string, Set<string>>>(new Map());
   const [logs, setLogs] = useState<Map<string, 1 | 2>>(new Map());
   const [draft, setDraft] = useState<Draft | null>(null);
-  const today = toDateKey(new Date());
+  const today = localDateKey(new Date());
 
   const refresh = useCallback(async () => {
     const [all, allLogs] = await Promise.all([allHabits(), db.habitLogs.toArray()]);
@@ -200,8 +201,9 @@ export default function Habits(): JSX.Element {
   }, [today]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   const due = habits.filter((h) => !h.paused && isDueOn(parseSchedule(h.scheduleJson), today));
   const paused = habits.filter((h) => h.paused);
@@ -230,22 +232,19 @@ export default function Habits(): JSX.Element {
                       const value = logs.get(h.id);
                       const done = value !== undefined;
                       return (
-                        <div key={h.id} className="flex items-center gap-3 px-2 py-2.5">
+                        <div key={h.id} className="grid min-w-0 grid-cols-[44px_minmax(0,1fr)] items-center gap-x-2 gap-y-1 px-2 py-3 sm:py-2.5">
                           <button
                             type="button"
                             aria-label={done ? `Unlog ${h.name}` : `Log ${h.name} full`}
                             onClick={async () => { await setHabitLog(h.id, today, done ? null : 2); refresh(); }}
-                            className={cn(
-                              "flex size-7 shrink-0 items-center justify-center rounded-full text-white transition-colors",
-                              TRACK_CLASS[(h.colorKey as TrackKey) ?? "green"],
-                              done && "opacity-90",
-                            )}
+                            className="flex size-11 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-accent/50"
                           >
-                            {done && <Check className="size-4" />}
+                            <span className={cn("flex size-7 items-center justify-center rounded-full text-white", TRACK_CLASS[(h.colorKey as TrackKey) ?? "green"], done && "opacity-90")}>{done && <Check className="size-4" />}</span>
                           </button>
                           <button type="button" className="min-w-0 flex-1 text-left" onClick={() => navigate(`/habits/${h.id}`)}>
-                            <p className={cn("truncate text-sm font-medium", done && "text-muted-foreground line-through")}>{h.name}</p>
+                            <p className={cn("break-words text-sm font-medium leading-5", done && "text-muted-foreground line-through")}>{h.name}</p>
                           </button>
+                          <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-1.5">
                           <Badge variant="outline" className="font-mono">🔥 {habitStreak(h, logDates.get(h.id) ?? new Set(), today)}</Badge>
                           {h.allowMinimal && (
                             <Button
@@ -259,6 +258,7 @@ export default function Habits(): JSX.Element {
                           <Button variant="ghost" size="icon" aria-label={`Open ${h.name}`} onClick={() => navigate(`/habits/${h.id}`)}>
                             <ChevronRight />
                           </Button>
+                          </div>
                         </div>
                       );
                     })}
@@ -277,7 +277,7 @@ export default function Habits(): JSX.Element {
                     {paused.map((h) => (
                       <button key={h.id} type="button" className="flex w-full items-center gap-3 px-2 py-2.5 text-left opacity-60 transition-opacity hover:opacity-100" onClick={() => navigate(`/habits/${h.id}`)}>
                         <span className={cn("size-7 shrink-0 rounded-full", TRACK_CLASS[(h.colorKey as TrackKey) ?? "green"])} />
-                        <span className="flex-1 truncate text-sm font-medium">{h.name}</span>
+                        <span className="min-w-0 flex-1 break-words text-left text-sm font-medium leading-5">{h.name}</span>
                         <ChevronRight className="size-4 text-muted-foreground" />
                       </button>
                     ))}

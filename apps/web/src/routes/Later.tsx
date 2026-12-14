@@ -1,7 +1,7 @@
 /** S19 — Later list (R-02): park ideas, to-task, delete + undo. */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { addDays, toDateKey } from "@ne0/domain";
+import { addDays, localDateKey } from "@ne0/domain";
 import { Check, Lightbulb, Plus, X } from "lucide-react";
 import { db, uuid, type ParkedIdea } from "../db/db.js";
 import { addTask, parkIdea } from "../data/tasks.js";
@@ -9,20 +9,22 @@ import { Page, PageHeader, EmptyState } from "../ui/misc.js";
 import { Button } from "../ui/button.js";
 import { Card, CardContent } from "../ui/card.js";
 import { Input } from "../ui/input.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 export default function Later(): JSX.Element {
   const [ideas, setIdeas] = useState<ParkedIdea[]>([]);
   const [text, setText] = useState("");
   const [lastDeleted, setLastDeleted] = useState<ParkedIdea | null>(null);
-  const today = toDateKey(new Date());
+  const today = localDateKey(new Date());
 
   const refresh = useCallback(async () => {
     setIdeas((await db.parkedIdeas.orderBy("createdAt").toArray()).reverse());
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   return (
     <Page>
@@ -54,7 +56,7 @@ export default function Later(): JSX.Element {
                       <Lightbulb className="size-4" />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{i.text}</p>
+                      <p className="break-words text-sm font-medium leading-5">{i.text}</p>
                       <p className="font-mono text-xs text-muted-foreground">{new Date(i.createdAt).toLocaleDateString()}</p>
                     </div>
                     <Button

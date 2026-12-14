@@ -1,8 +1,8 @@
 /** S14 — Weekly review: week-in-numbers, questions, complete/reopen (+15 pts). */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { addDays, humanWeekRange, isoWeekKey, isoWeekMonday, toDateKey } from "@ne0/domain";
-import { CheckCircle2, RotateCcw } from "lucide-react";
+import { addDays, isoWeekKey, isoWeekday, localDateKey, isDueOn } from "@ne0/domain";
+import { Check, CheckCircle2, RotateCcw } from "lucide-react";
 import { db } from "../db/db.js";
 import { recomputeDayPoints } from "../data/points.js";
 import { Page, PageHeader } from "../ui/misc.js";
@@ -11,6 +11,8 @@ import { Button } from "../ui/button.js";
 import { Card, CardContent } from "../ui/card.js";
 import { Input } from "../ui/input.js";
 import { Callout } from "../ui/misc.js";
+import { blocksForDate, parseSchedule } from "../data/queries.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 interface Answer {
   checked: boolean;
@@ -18,11 +20,12 @@ interface Answer {
 }
 
 export default function Review(): JSX.Element {
-  const today = toDateKey(new Date());
+  const today = localDateKey(new Date());
   const weekKey = isoWeekKey(today);
   const [review, setReview] = useState<{ answersJson: string; completedAt?: number } | undefined>();
   const [questions, setQuestions] = useState<{ id: string; title: string }[]>([]);
   const [numbers, setNumbers] = useState({ blocks: "—", habits: "—", tasks: 0, focus: 0, journal: 0 });
+  const [weekStartDay, setWeekStartDay] = useState<1 | 2>(1);
 
   const refresh = useCallback(async () => {
     setReview(await db.reviews.get(weekKey));
@@ -31,32 +34,35 @@ export default function Review(): JSX.Element {
     const activeIds = new Set(activePlans.filter((p) => p.status === "active").map((p) => p.id));
     setQuestions(labs.filter((l) => l.planId !== undefined && activeIds.has(l.planId)).map((l) => ({ id: l.id, title: l.title })));
 
-    const start = isoWeekMonday(today);
+    const weekStart = Number((await db.settings.get("weekStart"))?.value ?? "1") === 2 ? 7 : 1;
+    setWeekStartDay(weekStart === 7 ? 2 : 1);
+    const start = addDays(today, -((isoWeekday(today) - weekStart + 7) % 7));
     const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
-    const [blocks, logs, habits, tasks, journal, sessions] = await Promise.all([
-      db.planBlocks.toArray(),
+    const [dailyBlocks, logs, habits, tasks, journal, sessions] = await Promise.all([
+      Promise.all(days.map((day) => blocksForDate(day))),
       db.habitLogs.toArray(),
       db.habits.toArray(),
       db.tasks.toArray(),
       db.journalEntries.bulkGet(days),
       db.focusSessions.toArray(),
     ]);
-    const dueHabits = habits.filter((h) => !h.paused);
     let dueCount = 0;
     let loggedCount = 0;
-    for (const h of dueHabits) {
+    for (const h of habits.filter((habit) => !habit.paused)) {
       for (const day of days) {
+        if (!isDueOn(parseSchedule(h.scheduleJson), day)) continue;
         dueCount += 1;
         if (logs.some((l) => l.habitId === h.id && l.date === day)) loggedCount += 1;
       }
     }
+    const allBlocks = dailyBlocks.flat();
     setNumbers({
-      blocks: blocks.length > 0 ? `${blocks.filter((b) => b.done).length}/${blocks.length}` : "—",
+      blocks: allBlocks.length > 0 ? `${allBlocks.filter((b) => b.done).length}/${allBlocks.length}` : "—",
       habits: dueCount > 0 ? `${Math.round((loggedCount / dueCount) * 100)}%` : "—",
       tasks: tasks.filter((t) => t.done && t.date && days.includes(t.date)).length,
       focus: Math.round(
         sessions
-          .filter((s) => s.state === "completed" && days.some((d) => (s.actualMinutes ?? 0) > 0 && new Date(s.startAt).toISOString().slice(0, 10) === d))
+          .filter((s) => s.state === "completed" && days.some((d) => (s.actualMinutes ?? 0) > 0 && localDateKey(new Date(s.startAt)) === d))
           .reduce((n, s) => n + (s.actualMinutes ?? 0), 0),
       ),
       journal: journal.filter((j) => j !== undefined).length,
@@ -64,10 +70,13 @@ export default function Review(): JSX.Element {
   }, [weekKey, today]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   const answers = parseAnswers(review?.answersJson);
+  const weekRangeStart = addDays(today, -((isoWeekday(today) - (weekStartDay === 2 ? 7 : 1) + 7) % 7));
+  const weekRangeEnd = addDays(weekRangeStart, 6);
 
   async function saveAnswer(qid: string, next: Answer) {
     const merged = { ...answers, [qid]: next };
@@ -79,7 +88,7 @@ export default function Review(): JSX.Element {
     <Page>
       <PageHeader
         title="Weekly review"
-        description={`${weekKey} · ${humanWeekRange(weekKey)}`}
+        description={`${weekKey} · ${weekRangeStart} – ${weekRangeEnd}`}
         actions={
           review?.completedAt ? (
             <Button
@@ -150,7 +159,7 @@ export default function Review(): JSX.Element {
           {review?.completedAt ? (
             <div className="flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/10 px-4 py-3">
               <CheckCircle2 className="size-5 text-primary" />
-              <span className="font-semibold text-primary">Review complete ✓</span>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-primary"><Check className="size-4" aria-hidden="true" /> Review complete</span>
               <Badge variant="outline" className="font-mono">{new Date(review.completedAt).toLocaleString()}</Badge>
             </div>
           ) : (

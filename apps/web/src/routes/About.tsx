@@ -2,7 +2,7 @@
 
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { Lock, ShieldCheck, WifiOff } from "lucide-react";
+import { ArrowLeft, Lock, ShieldCheck, WifiOff } from "lucide-react";
 import { Page, PageHeader } from "../ui/misc.js";
 import { Card, CardContent } from "../ui/card.js";
 
@@ -22,9 +22,9 @@ export default function About(): JSX.Element {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground"><Lock className="size-3" /> No account</span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground"><WifiOff className="size-3" /> No network permission</span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground"><ShieldCheck className="size-3" /> Local data only</span>
+          <span className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border px-3 text-sm text-muted-foreground"><Lock className="size-4" /> Account protected</span>
+          <span className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border px-3 text-sm text-muted-foreground"><WifiOff className="size-4" /> Offline ready</span>
+          <span className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border px-3 text-sm text-muted-foreground"><ShieldCheck className="size-4" /> Encrypted sync</span>
         </div>
 
         <Card>
@@ -32,11 +32,11 @@ export default function About(): JSX.Element {
             <div>
               <p className="font-semibold text-foreground">Privacy</p>
               <p className="mt-1">
-                Ne0 stores everything in your browser's local storage on this device. There is no
-                account, no analytics and no telemetry. The app makes no network requests for your
-                data. The only deliberate exceptions, each one opt-in: fetching from a bug-bounty
-                platform you connect yourself (via a stateless proxy that stores nothing), and
-                encrypted sync if you enable it.
+                Ne0 stores your app data in this browser by default. When you enable sync, encrypted
+                snapshots are stored by the account sync service and shared with your signed-in
+                devices; the optional vault passphrase is separate and protects stored credentials.
+                The app has no analytics or telemetry. Other network requests are limited to the
+                bug-bounty platforms you connect yourself, through a stateless proxy.
               </p>
             </div>
             <div>
@@ -62,7 +62,7 @@ export default function About(): JSX.Element {
         </Card>
 
         <button type="button" onClick={() => navigate("/settings")} className="text-sm text-muted-foreground transition-colors hover:text-foreground">
-          ← Back to settings
+          <ArrowLeft className="size-4" aria-hidden="true" /> Back to settings
         </button>
       </div>
     </Page>

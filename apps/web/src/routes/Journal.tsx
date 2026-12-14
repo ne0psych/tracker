@@ -1,7 +1,7 @@
 /** S16 — Journal (R-04): three lines autosaved, energy/mood, trends. */
 
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
-import { addDays, toDateKey } from "@ne0/domain";
+import { addDays, localDateKey } from "@ne0/domain";
 import { ChevronLeft, ChevronRight, Lock, ShieldCheck } from "lucide-react";
 import { db, type JournalEntry } from "../db/db.js";
 import { recomputeDayPoints } from "../data/points.js";
@@ -12,6 +12,7 @@ import { Textarea } from "../ui/input.js";
 import { Sparkline } from "../ui/sparkline.js";
 import { Callout } from "../ui/misc.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 const LINES: { key: keyof Pick<JournalEntry, "completedToday" | "learned" | "tomorrowStart">; label: string }[] = [
   { key: "completedToday", label: "What did you complete today?" },
@@ -20,7 +21,7 @@ const LINES: { key: keyof Pick<JournalEntry, "completedToday" | "learned" | "tom
 ];
 
 export default function Journal(): JSX.Element {
-  const [date, setDate] = useState(toDateKey(new Date()));
+  const [date, setDate] = useState(localDateKey(new Date()));
   const [entry, setEntry] = useState<JournalEntry | undefined>();
   const [saved, setSaved] = useState(false);
   const [recent, setRecent] = useState<JournalEntry[]>([]);
@@ -35,8 +36,9 @@ export default function Journal(): JSX.Element {
   }, [date]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   async function save(next: JournalEntry) {
     setEntry(next);
@@ -48,7 +50,7 @@ export default function Journal(): JSX.Element {
     refresh();
   }
 
-  const today = toDateKey(new Date());
+  const today = localDateKey(new Date());
   const isToday = date === today;
   const trendDays = Array.from({ length: 14 }, (_, i) => addDays(today, -(13 - i)));
   const trendEntries = trendDays.map((d) => byDate.get(d)).filter(Boolean) as JournalEntry[];
@@ -152,10 +154,10 @@ export default function Journal(): JSX.Element {
               {recent.length === 0 && <p className="p-4 text-sm text-muted-foreground">Nothing written yet. Three lines is enough.</p>}
               <div className="divide-y divide-border">
                 {recent.map((e) => (
-                  <button key={e.date} type="button" className="flex w-full items-center gap-3 px-2 py-2.5 text-left hover:bg-accent/50" onClick={() => setDate(e.date)}>
+                  <button key={e.date} type="button" className="flex w-full min-w-0 items-start gap-3 px-2 py-3 text-left hover:bg-accent/50 sm:items-center" onClick={() => setDate(e.date)}>
                     <Lock className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate text-sm">{(e.completedToday || e.learned || e.tomorrowStart).slice(0, 80)}</span>
-                    <span className="font-mono text-xs text-muted-foreground">M{e.mood ?? "–"} E{e.energy ?? "–"}</span>
+                    <span className="min-w-0 flex-1 break-words text-sm">{(e.completedToday || e.learned || e.tomorrowStart).slice(0, 80)}</span>
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">M{e.mood ?? "–"} E{e.energy ?? "–"}</span>
                   </button>
                 ))}
               </div>

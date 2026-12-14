@@ -11,11 +11,12 @@ import {
   isoWeekKey,
   isoWeekWindow,
   resolveDayStatus,
-  toDateKey,
+  localDateKey,
   type DayActivity,
   type StreakSettings,
 } from "@ne0/domain";
 import { db } from "../db/db.js";
+import { blocksForDate } from "./queries.js";
 import { touchSync } from "./sync.js";
 
 export async function loadStreakSettings(): Promise<StreakSettings> {
@@ -36,7 +37,7 @@ export async function dayActivity(date: string): Promise<DayActivity> {
   dayEnd.setDate(dayEnd.getDate() + 1);
 
   const [blocks, logs, tasks, journal, sessions, week] = await Promise.all([
-    db.planBlocks.where("date").equals(date).toArray(),
+    blocksForDate(date),
     db.habitLogs.where("date").equals(date).toArray(),
     db.tasks.where("date").equals(date).toArray(),
     db.journalEntries.get(date),
@@ -44,16 +45,13 @@ export async function dayActivity(date: string): Promise<DayActivity> {
     db.reviews.get(isoWeekKey(date)),
   ]);
 
-  // Template blocks (date=null) are scheduled every day.
-  const templates = await db.planBlocks.filter((b) => b.date == null).toArray();
-  const allBlocks = [...blocks, ...templates];
   const reviewCompletedToday =
     week?.completedAt !== undefined &&
-    toDateKey(new Date(week.completedAt)) === date;
+    localDateKey(new Date(week.completedAt)) === date;
 
   return {
-    blocksFull: allBlocks.filter((b) => b.done && !b.minimal).length,
-    blocksMinimal: allBlocks.filter((b) => b.done && b.minimal).length,
+    blocksFull: blocks.filter((b) => b.done && !b.minimal).length,
+    blocksMinimal: blocks.filter((b) => b.done && b.minimal).length,
     habitsFull: logs.filter((l) => l.value === 2).length,
     habitsMinimal: logs.filter((l) => l.value === 1).length,
     focusMinutes: sessions
@@ -81,7 +79,7 @@ export async function recomputeDayPoints(date: string): Promise<number> {
 /** Today's points vs goal for bars (provisional day). */
 export async function todayProgress(): Promise<{ points: number; goal: number }> {
   const settings = await loadStreakSettings();
-  const today = toDateKey(new Date());
+  const today = localDateKey(new Date());
   const row = await db.streakDays.get(today);
   if (row) return { points: row.points, goal: row.goal };
   const activity = await dayActivity(today);

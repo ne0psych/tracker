@@ -16,10 +16,10 @@ const VARIANTS: Record<Variant, string> = {
 };
 
 const SIZES: Record<Size, string> = {
-  sm: "h-8 px-3 text-xs",
-  default: "h-9 px-4 text-sm",
-  lg: "h-10 px-6 text-sm",
-  icon: "h-9 w-9",
+  sm: "min-h-10 px-3 text-sm md:min-h-9",
+  default: "min-h-11 px-4 text-sm md:min-h-10",
+  lg: "min-h-12 px-6 text-base",
+  icon: "size-11 md:size-10",
 };
 
 export function Button({
@@ -34,9 +34,9 @@ export function Button({
   return (
     <button
       className={cn(
-        "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium transition-colors",
+        "inline-flex max-w-full items-center justify-center gap-2 whitespace-normal text-center leading-5 rounded-lg font-medium transition-colors active:scale-[0.98] sm:whitespace-nowrap",
         "focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
-        "[&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+        "ui-button [&_svg]:pointer-events-none [&_svg]:shrink-0",
         VARIANTS[variant],
         SIZES[size],
         className,

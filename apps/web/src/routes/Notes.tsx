@@ -11,6 +11,7 @@ import { Card, CardContent } from "../ui/card.js";
 import { Field, Input, Textarea } from "../ui/input.js";
 import { Callout } from "../ui/misc.js";
 import { Sheet } from "../ui/sheet.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 interface Draft {
   rowid?: number;
@@ -38,8 +39,9 @@ export default function Notes(): JSX.Element {
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -90,7 +92,7 @@ export default function Notes(): JSX.Element {
               type="button"
               aria-pressed={tag === t}
               onClick={() => setTag(tag === t ? null : t)}
-              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${tag === t ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
+              className={`min-h-11 rounded-full border px-4 text-sm font-medium transition-colors ${tag === t ? "border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
             >
               {t}
             </button>
@@ -105,22 +107,25 @@ export default function Notes(): JSX.Element {
           {visible.map((n) => {
             const tags = n.tagsCsv.split(",").map((s) => s.trim()).filter(Boolean);
             return (
-              <Card key={n.uuid} className="group cursor-pointer transition-colors hover:border-primary/40" onClick={() =>
-                setDraft({ rowid: n.rowid, uuid: n.uuid, title: n.title, body: n.body, tagsCsv: n.tagsCsv, createdAt: n.createdAt, dirty: false })
-              }>
+              <Card key={n.uuid} className="transition-colors hover:border-primary/40">
                 <CardContent className="p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-semibold">{n.title || "Untitled"}</h3>
-                    <button
-                      type="button"
-                      aria-label={`Delete ${n.title || "note"}`}
-                      className="opacity-0 transition-opacity group-hover:opacity-100"
-                      onClick={async (e) => { e.stopPropagation(); await deleteNote(n); refresh(); }}
-                    >
-                      <Trash2 className="size-4 text-muted-foreground hover:text-destructive" />
+                  <div className="flex min-w-0 items-start gap-2">
+                    <button type="button" className="min-w-0 flex-1 rounded-lg py-1 text-left" onClick={() =>
+                      setDraft({ rowid: n.rowid, uuid: n.uuid, title: n.title, body: n.body, tagsCsv: n.tagsCsv, createdAt: n.createdAt, dirty: false })
+                    }>
+                      <h3 className="break-words font-semibold leading-5">{n.title || "Untitled"}</h3>
+                      <p className="mt-1 line-clamp-3 break-words text-sm leading-5 text-muted-foreground">{n.body}</p>
                     </button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Delete ${n.title || "note"}`}
+                      onClick={async () => { await deleteNote(n); refresh(); }}
+                    >
+                      <Trash2 className="text-muted-foreground hover:text-destructive" />
+                    </Button>
                   </div>
-                  <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{n.body}</p>
                   <div className="mt-3 flex flex-wrap items-center gap-1.5">
                     {tags.map((t) => <Badge key={t} variant="outline" className="font-mono text-[10px]">{t}</Badge>)}
                     <span className="ml-auto text-xs text-muted-foreground">{new Date(n.updatedAt).toLocaleDateString()}</span>

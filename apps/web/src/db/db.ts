@@ -26,10 +26,22 @@ export interface PlanBlock {
   /** minutes from midnight */
   startMinutes: number;
   durationMinutes: number;
+  /** null date + scheduleJson means a recurring template block. */
+  scheduleJson?: string;
+  description?: string;
   done: boolean;
   /** 15-minute minimum session (R-03) — +7 instead of +10. */
   minimal: boolean;
   [k: string]: unknown;
+}
+export interface PlanBlockLog {
+  /** Deterministic `${blockId}:${date}` key prevents duplicate daily completions. */
+  id: string;
+  blockId: string;
+  date: string;
+  done: boolean;
+  minimal: boolean;
+  updatedAt: number;
 }
 export interface PlanLab {
   id: string;
@@ -37,6 +49,8 @@ export interface PlanLab {
   title: string;
   done: boolean;
   orderIndex: number;
+  description?: string;
+  kind?: string;
 }
 export interface PlanMilestone {
   id: string;
@@ -54,13 +68,27 @@ export interface PlanTopic {
   title: string;
   orderIndex: number;
   current: boolean;
+  description?: string;
 }
 export interface PlanPhase {
   id: string;
   planId: string;
   title: string;
+  description?: string;
+  startDate?: string;
+  endDate?: string;
+  trackId?: string;
+  tag?: string;
   orderIndex: number;
   [k: string]: unknown;
+}
+export interface PlanTrack {
+  id: string;
+  planId?: string;
+  name: string;
+  colorKey?: string;
+  description?: string;
+  orderIndex: number;
 }
 export interface PlanRun {
   id: string;
@@ -123,6 +151,8 @@ export interface Task {
   date?: string;
   done: boolean;
   recurrenceJson: string;
+  /** Shared identifier for generated occurrences of the same recurring task. */
+  recurrenceId?: string;
   /** AI-pack fields (non-indexed) */
   groupKey?: string | null;
   goalId?: string | null;
@@ -160,7 +190,12 @@ export interface Tracker {
   direction: "up" | "down" | "none";
   unit: string;
   target?: number;
+  /** Optional specialized tracker renderer and syncable configuration. */
+  templateKey?: "portswigger" | "gym" | "browser-internals" | "hunt" | string;
+  configJson?: string;
   createdAt: number;
+  updatedAt?: number;
+  deletedAt?: number;
 }
 export interface TrackerEntry {
   id: string;
@@ -168,7 +203,11 @@ export interface TrackerEntry {
   date: string;
   value: string;
   note?: string;
+  /** Optional structured event payload; kept on the same encrypted sync path. */
+  dataJson?: string;
   createdAt: number;
+  updatedAt?: number;
+  deletedAt?: number;
 }
 
 // ---------- pages / capture ----------
@@ -207,6 +246,7 @@ export interface FocusSession {
   label: string;
   trackId?: string;
   startAt: number;
+  pausedAt?: number;
   plannedMinutes: number;
   actualMinutes?: number;
   state: "running" | "completed" | "interrupted" | "canceled";
@@ -372,10 +412,12 @@ export interface ReadingItem {
 export class Ne0Db extends Dexie {
   plans!: Table<Plan, string>;
   planBlocks!: Table<PlanBlock, string>;
+  planBlockLogs!: Table<PlanBlockLog, string>;
   planLabs!: Table<PlanLab, string>;
   planMilestones!: Table<PlanMilestone, string>;
   planTopics!: Table<PlanTopic, string>;
   planPhases!: Table<PlanPhase, string>;
+  planTracks!: Table<PlanTrack, string>;
   planRuns!: Table<PlanRun, string>;
   goals!: Table<Goal, string>;
   keyResults!: Table<KeyResult, string>;
@@ -448,6 +490,55 @@ export class Ne0Db extends Dexie {
     });
     this.version(3).stores({
       readingList: "id, status, addedAt",
+    });
+    this.version(4).stores({
+      planTracks: "id, planId, orderIndex",
+    });
+    this.version(5).stores({
+      planBlockLogs: "id, blockId, date, [blockId+date]",
+    }).upgrade(async (tx) => {
+      // A template's old `done` bit was global, so it cannot safely represent a day.
+      await tx.table("planBlocks").toCollection().modify((block: PlanBlock) => {
+        if (block.date == null) { block.done = false; block.minimal = false; }
+      });
+    });
+    this.version(6).stores({
+      tasks: "id, planId, date, done, recurrenceId, &[recurrenceId+date]",
+    });
+    this.version(7).stores({
+      habitLogs: "id, date, [habitId+date]",
+    }).upgrade(async (tx) => {
+      const table = tx.table("habitLogs");
+      const rows = await table.toArray() as HabitLog[];
+      const grouped = new Map<string, HabitLog[]>();
+      for (const row of rows) {
+        const key = `${row.habitId}\u0000${row.date}`;
+        grouped.set(key, [...(grouped.get(key) ?? []), row]);
+      }
+      for (const group of grouped.values()) {
+        if (group.length < 2) continue;
+        const keep = group.find((row) => row.value === 2) ?? group[0]!;
+        await table.bulkDelete(group.filter((row) => row.id !== keep.id).map((row) => row.id));
+      }
+    });
+    this.version(8).stores({
+      habitLogs: "id, date, &[habitId+date]",
+    });
+    this.version(9).stores({
+      notes: "++rowid, uuid, planId, updatedAt",
+    }).upgrade(async (tx) => {
+      const table = tx.table("notes");
+      const rows = await table.toArray() as Note[];
+      const grouped = new Map<string, Note[]>();
+      for (const row of rows) grouped.set(row.uuid, [...(grouped.get(row.uuid) ?? []), row]);
+      for (const group of grouped.values()) {
+        if (group.length < 2) continue;
+        const keep = [...group].sort((a, b) => b.updatedAt - a.updatedAt)[0]!;
+        await table.bulkDelete(group.filter((row) => row.rowid !== keep.rowid).map((row) => row.rowid!));
+      }
+    });
+    this.version(10).stores({
+      notes: "++rowid, &uuid, planId, updatedAt",
     });
   }
 }

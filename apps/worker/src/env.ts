@@ -3,11 +3,7 @@ export interface Env {
   ASSETS: Fetcher;
   /** D1 — identities, sessions, invites, sync manifest. */
   DB: D1Database;
-  /** KV — general cache. */
-  CACHE: KVNamespace;
-  /** KV — rate limiting counters. */
-  RATE_LIMIT: KVNamespace;
-  /** R2 — E2EE sync blobs (Phase 5). Server never sees plaintext. */
+  /** R2 — encrypted per-device sync snapshots. */
   BLOBS: R2Bucket;
   /** Set via `wrangler secret put SESSION_SECRET` (Phase 5). */
   SESSION_SECRET?: string;

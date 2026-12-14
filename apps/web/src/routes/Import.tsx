@@ -1,10 +1,10 @@
-/** S23 — Import (packs): parse → preview counts → add-only merge. */
+/** S23 — Import (packs): parse → preview counts → merge by stable ID. */
 
 import { useRef, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { Sparkles } from "lucide-react";
 import { Upload } from "lucide-react";
-import { countBackup, mergeBackup, type BackupDto, type ImportCounts } from "../data/backup.js";
+import { countBackup, mergeBackup, type BackupDto, type ImportCounts, validateBackupDto } from "../data/backup.js";
 import { importPack, parsePack, type PackPreview } from "../data/packs.js";
 import type { NormalizedPack } from "@ne0/domain";
 import { Page, PageHeader, EmptyState } from "../ui/misc.js";
@@ -32,6 +32,7 @@ export default function Import(): JSX.Element {
     setPack(null);
     setPackData(null);
     try {
+      if (file.size > 50 * 1024 * 1024) throw new Error("Import file is too large (50 MB maximum).");
       const text = await file.text();
       const packParsed = parsePack(text);
       if (packParsed) {
@@ -39,8 +40,8 @@ export default function Import(): JSX.Element {
         setPackData(packParsed.pack);
         return;
       }
-      const parsed = JSON.parse(text) as BackupDto;
-      if (!parsed.schemaVersion) throw new Error("This doesn't look like a Ne0 pack or backup (missing schemaVersion).");
+      const parsed: unknown = JSON.parse(text);
+      validateBackupDto(parsed);
       setDto(parsed);
       setCounts(countBackup(parsed));
     } catch (e) {
@@ -52,15 +53,14 @@ export default function Import(): JSX.Element {
     <Page>
       <PageHeader
         title="Import"
-        description="Add a plan pack or full backup. Records that already exist (same ids) are skipped."
+        description="Preview plans, plan tracks, metric trackers, and full backups before importing or updating them."
         actions={<Button variant="secondary" onClick={() => navigate("/prompts")}><Sparkles className="size-4" /> AI prompts</Button>}
       />
 
       <div className="space-y-4">
         <Card>
           <CardContent className="p-5 text-sm leading-relaxed text-muted-foreground">
-            Import a plan pack or a full Ne0 backup. Plans, goals, tasks, habits, blocks and
-            journal history are <span className="font-medium text-foreground">added</span> to what's already here — nothing is overwritten.
+            Plan packs update matching stable IDs. Full backup merge skips records already present. Existing data is never silently replaced.
           </CardContent>
         </Card>
 
@@ -82,7 +82,7 @@ export default function Import(): JSX.Element {
               <div className="flex flex-wrap gap-1.5">
                 {pack.counts.map((c) => <Badge key={c.label} variant="outline">{c.label}: {c.n}</Badge>)}
               </div>
-              <Callout tone="info">Nothing existing will be changed — stable ids update in place.</Callout>
+              <Callout tone="info">New records are added. If a record has the same stable ID, the imported version updates it.</Callout>
               {pack.warnings.length > 0 && (
                 <ul className="space-y-1 text-xs text-muted-foreground">
                   {pack.warnings.map((w, i) => <li key={i}>· {w}</li>)}
@@ -105,7 +105,7 @@ export default function Import(): JSX.Element {
                   }
                 }}
               >
-                Import pack (add-only)
+                Import pack
               </Button>
             </CardContent>
           </Card>
@@ -115,9 +115,9 @@ export default function Import(): JSX.Element {
           <Card className="border-primary/30">
             <CardContent className="grid gap-3 p-4">
               <p className="text-center font-mono text-xs leading-relaxed text-muted-foreground">
-                Plans {counts.plans} · Goals {counts.goals} · Tasks {counts.tasks} · Habits {counts.habits} · Blocks {counts.blocks}
+              Plans {counts.plans} · Tracks {counts.tracks} · Trackers {counts.trackers} · Findings {counts.findings} · Goals {counts.goals} · Tasks {counts.tasks} · Habits {counts.habits} · Blocks {counts.blocks}
               </p>
-              <Callout tone="info">Nothing existing will be changed.</Callout>
+              <Callout tone="info">Existing records with the same IDs are skipped.</Callout>
               <div className="grid grid-cols-2 gap-3">
                 <Button
                   disabled={busy}

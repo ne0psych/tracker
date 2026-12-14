@@ -1,7 +1,7 @@
 /** S04 — Plans list (Active | Archived) + S05 editor sheet. */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Flag, Lock, Plus } from "lucide-react";
 import { db, uuid, type Plan } from "../db/db.js";
 import { Page, PageHeader } from "../ui/misc.js";
@@ -13,9 +13,9 @@ import { Segmented } from "../ui/tabs.js";
 import { Sheet } from "../ui/sheet.js";
 import { Switch } from "../ui/switch.js";
 import { Callout, EmptyState } from "../ui/misc.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 export default function Plans(): JSX.Element {
-  const navigate = useNavigate();
   const [tab, setTab] = useState<"Active" | "Archived">("Active");
   const [plans, setPlans] = useState<Plan[]>([]);
   const [editing, setEditing] = useState<Plan | null>(null);
@@ -28,6 +28,7 @@ export default function Plans(): JSX.Element {
   }, [tab]);
 
   useEffect(refresh, [refresh]);
+  useSyncRefresh(refresh);
 
   async function save() {
     if (!editing || !editing.name.trim()) return;
@@ -64,12 +65,13 @@ export default function Plans(): JSX.Element {
           description={tab === "Active" ? "Create a plan to give your weeks a shape." : undefined}
         />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className={`grid gap-3 ${plans.length > 1 ? "md:grid-cols-2" : ""}`}>
           {plans.map((p) => (
-            <Card key={p.id} className="cursor-pointer transition-colors hover:border-primary/40" onClick={() => navigate(`/plans/${p.id}`)}>
+            <Link key={p.id} to={`/plans/${p.id}`} className="block rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2">
+            <Card className="h-full transition-colors hover:border-primary/40">
               <CardContent className="p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-semibold">{p.name}</h3>
+                <div className="flex min-w-0 items-start justify-between gap-2">
+                  <h3 className="min-w-0 break-words font-semibold leading-5">{p.name}</h3>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {p.locked && <Lock className="size-3.5 text-muted-foreground" />}
                     <Badge variant="outline">{p.status}</Badge>
@@ -81,6 +83,7 @@ export default function Plans(): JSX.Element {
                 </p>
               </CardContent>
             </Card>
+            </Link>
           ))}
         </div>
       )}
@@ -98,7 +101,7 @@ export default function Plans(): JSX.Element {
             <Field label="Mission">
               <Textarea value={editing.mission} onChange={(e) => setEditing({ ...editing, mission: e.target.value })} />
             </Field>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Start">
                 <Input type="date" value={editing.startDate ?? ""} onChange={(e) => setEditing({ ...editing, startDate: e.target.value || undefined })} />
               </Field>
@@ -123,7 +126,7 @@ export default function Plans(): JSX.Element {
             </div>
             <Button className="w-full" onClick={save} disabled={!editing.name.trim()}>Save plan</Button>
             {editing.id && (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Button variant="secondary" onClick={() => duplicate(editing)}>Duplicate</Button>
                 <Button variant="destructive" onClick={() => setConfirmDelete(editing)}>Delete</Button>
               </div>
@@ -143,13 +146,14 @@ export default function Plans(): JSX.Element {
               className="w-full"
               onClick={async () => {
                 const id = confirmDelete.id;
-                await db.transaction("rw", [db.plans, db.planBlocks, db.planLabs, db.planMilestones, db.planTopics, db.planPhases, db.planRuns, db.tasks], async () => {
+                await db.transaction("rw", [db.plans, db.planBlocks, db.planLabs, db.planMilestones, db.planTopics, db.planPhases, db.planTracks, db.planRuns, db.tasks], async () => {
                   await Promise.all([
                     db.planBlocks.where("planId").equals(id).delete(),
                     db.planLabs.where("planId").equals(id).delete(),
                     db.planMilestones.where("planId").equals(id).delete(),
                     db.planTopics.where("planId").equals(id).delete(),
                     db.planPhases.where("planId").equals(id).delete(),
+                    db.planTracks.where("planId").equals(id).delete(),
                     db.planRuns.where("planId").equals(id).delete(),
                   ]);
                   await db.tasks.where("planId").equals(id).delete();

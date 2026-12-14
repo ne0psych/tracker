@@ -5,11 +5,12 @@
 
 import { useRef, useState, type JSX } from "react";
 import { Download, FileJson, KeyRound, Upload } from "lucide-react";
+import { localDateKey } from "@ne0/domain";
 import { db } from "../db/db.js";
 import {
   countBackup, decryptBackup, downloadCsv, downloadJson, exportBackup,
   exportEncryptedBackup, isEncryptedBackup, mergeBackup, replaceBackup,
-  type BackupDto, type EncryptedBackup,
+  type BackupDto, type EncryptedBackup, validateBackupDto,
 } from "../data/backup.js";
 import { Page, PageHeader } from "../ui/misc.js";
 import { Badge } from "../ui/badge.js";
@@ -41,13 +42,14 @@ export default function Backup(): JSX.Element {
 
   async function onFile(file: File) {
     setError(null);
-    const text = await file.text();
     try {
+      if (file.size > 50 * 1024 * 1024) throw new Error("Backup file is too large (50 MB maximum).");
+      const text = await file.text();
       if (isEncryptedBackup(text)) {
         setEncFile(JSON.parse(text) as EncryptedBackup);
       } else {
-        const dto = JSON.parse(text) as BackupDto;
-        if (!dto.schemaVersion) throw new Error("Not a Ne0 backup file.");
+        const dto: unknown = JSON.parse(text);
+        validateBackupDto(dto);
         setPreview({ dto });
       }
     } catch (e) {
@@ -98,7 +100,7 @@ export default function Backup(): JSX.Element {
 
         <section>
           <h2 className="mb-2 text-sm font-semibold text-muted-foreground">CSV EXPORTS</h2>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
             <Button variant="secondary" onClick={async () => downloadCsv("ne0-tasks.csv", await db.tasks.toArray() as unknown as Record<string, unknown>[])}>Tasks</Button>
             <Button variant="secondary" onClick={async () => downloadCsv("ne0-habit-logs.csv", await db.habitLogs.toArray() as unknown as Record<string, unknown>[])}>Habit logs</Button>
             <Button variant="secondary" onClick={async () => downloadCsv("ne0-focus-sessions.csv", await db.focusSessions.toArray() as unknown as Record<string, unknown>[])}>Focus</Button>
@@ -118,7 +120,7 @@ export default function Backup(): JSX.Element {
         {confirm !== "" && confirm !== pass && <p className="text-xs text-destructive">Passphrases don't match</p>}
         <Button className="w-full" disabled={pass.length < 8 || pass !== confirm} onClick={async () => {
           const enc = await exportEncryptedBackup(pass);
-          downloadJson(`ne0-backup-encrypted-${new Date().toISOString().slice(0, 10)}.json`, enc);
+          downloadJson(`ne0-backup-encrypted-${localDateKey(new Date())}.json`, enc);
           setEncOpen(false);
           setPass("");
           setConfirm("");
@@ -139,8 +141,8 @@ export default function Backup(): JSX.Element {
                 setEncFile(null);
                 setEncPass("");
                 setPreview({ dto });
-              } catch {
-                setError("Wrong passphrase or corrupted file.");
+              } catch (e) {
+                setError(e instanceof Error ? e.message : "Wrong passphrase or corrupted file.");
               }
             }}>
               Unlock preview
@@ -153,13 +155,18 @@ export default function Backup(): JSX.Element {
         {preview && (
           <>
             <div className="rounded-xl bg-muted/60 p-4 text-center font-mono text-xs leading-relaxed">
-              Plans {countBackup(preview.dto).plans} · Goals {countBackup(preview.dto).goals} · Tasks {countBackup(preview.dto).tasks} · Habits {countBackup(preview.dto).habits} · Blocks {countBackup(preview.dto).blocks} · Journal {countBackup(preview.dto).journal} · Notes {countBackup(preview.dto).notes} · Trackers {countBackup(preview.dto).trackers}
+              Plans {countBackup(preview.dto).plans} · Goals {countBackup(preview.dto).goals} · Tasks {countBackup(preview.dto).tasks} · Habits {countBackup(preview.dto).habits} · Blocks {countBackup(preview.dto).blocks} · Journal {countBackup(preview.dto).journal} · Notes {countBackup(preview.dto).notes} · Trackers {countBackup(preview.dto).trackers} · Findings {countBackup(preview.dto).findings}
             </div>
-            <Callout tone="info">Merge adds only. Replace wipes and restores — a safety snapshot is written first.</Callout>
+            <Callout tone="info">Merge adds only. Replace restores this archive after downloading a safety snapshot.</Callout>
             <Button variant="destructive" className="w-full" onClick={async () => {
-              const safety = await replaceBackup(preview.dto);
-              downloadJson(`ne0-safety-${new Date().toISOString().slice(0, 10)}.json`, safety);
-              setPreview(null);
+              try {
+                const safety = await exportBackup();
+                downloadJson(`ne0-safety-${localDateKey(new Date())}.json`, safety);
+                await replaceBackup(preview.dto);
+                setPreview(null);
+              } catch (e) {
+                setError(e instanceof Error ? e.message : "Could not replace the workspace.");
+              }
             }}>
               Replace (safety snapshot first)
             </Button>
@@ -173,5 +180,5 @@ export default function Backup(): JSX.Element {
 }
 
 async function doExport(): Promise<void> {
-  downloadJson(`ne0-backup-${new Date().toISOString().slice(0, 10)}.json`, await exportBackup());
+  downloadJson(`ne0-backup-${localDateKey(new Date())}.json`, await exportBackup());
 }

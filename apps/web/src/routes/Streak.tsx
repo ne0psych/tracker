@@ -4,8 +4,8 @@
  */
 
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { computeStreak, isoWeekMonday, toDateKey, type StreakGoal } from "@ne0/domain";
-import { Flame, Snowflake } from "lucide-react";
+import { addDays, computeStreak, isoWeekMonday, localDateKey, type StreakGoal } from "@ne0/domain";
+import { ArrowRight, Check, Flame, Snowflake } from "lucide-react";
 import { db } from "../db/db.js";
 import { loadStreakSettings, todayProgress } from "../data/points.js";
 import { Page, PageHeader, Progress } from "../ui/misc.js";
@@ -16,6 +16,7 @@ import { Switch } from "../ui/switch.js";
 import { Sheet } from "../ui/sheet.js";
 import { Callout } from "../ui/misc.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 const RULES: [string, string][] = [
   ["Schedule block completed", "+10 (15-min session +7)"],
@@ -28,7 +29,7 @@ const RULES: [string, string][] = [
 const WD = ["M", "T", "W", "T", "F", "S", "S"];
 
 export default function Streak(): JSX.Element {
-  const today = toDateKey(new Date());
+  const today = localDateKey(new Date());
   const [summary, setSummary] = useState<{ current: number; best: number; freezesInStock: number; days: { date: string; status: "kept" | "missed" | "rest" | "frozen" }[] } | null>(null);
   const [points, setPoints] = useState({ points: 0, goal: 20 });
   const [settings, setSettings] = useState({ goal: 20 as StreakGoal, autoFreeze: true, dayStartHour: 0, restWeekdays: [] as number[], reminderOn: false });
@@ -44,8 +45,9 @@ export default function Streak(): JSX.Element {
   }, [today]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   async function persist(next: typeof settings) {
     setSettings(next);
@@ -54,7 +56,7 @@ export default function Streak(): JSX.Element {
   }
 
   const monday = isoWeekMonday(today);
-  const weekDays = Array.from({ length: 7 }, (_, i) => toDateKey(new Date(new Date(`${monday}T00:00:00`).getTime() + i * 86_400_000)));
+  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
 
   return (
     <Page>
@@ -90,7 +92,7 @@ export default function Streak(): JSX.Element {
                           st === "frozen" && "bg-sky-500/15 text-sky-400",
                         )}
                       >
-                        {st === "kept" ? "✓" : st === "frozen" ? <Snowflake className="size-3.5" /> : st === "rest" ? "–" : ""}
+                        {st === "kept" ? <Check className="size-3.5" aria-label="Kept" /> : st === "frozen" ? <Snowflake className="size-3.5" aria-label="Frozen" /> : st === "rest" ? "–" : ""}
                       </div>
                       <span className="font-mono text-[10px] text-muted-foreground">{d.slice(8)}</span>
                     </div>
@@ -100,9 +102,9 @@ export default function Streak(): JSX.Element {
               <div className="mt-4">
                 <div className="mb-1.5 flex justify-between text-xs text-muted-foreground">
                   <span>{points.points} / {points.goal} pts</span>
-                  <button type="button" className="font-medium text-primary" onClick={() => setRulesOpen(true)}>How it's counted ›</button>
+                  <button type="button" className="inline-flex min-h-11 items-center gap-1 font-medium text-primary" onClick={() => setRulesOpen(true)}>How it's counted <ArrowRight className="size-4" aria-hidden="true" /></button>
                 </div>
-                <Progress value={points.goal ? points.points / points.goal : 0} />
+                <Progress label="Today’s points" value={points.goal ? points.points / points.goal : 0} />
               </div>
             </CardContent>
           </Card>

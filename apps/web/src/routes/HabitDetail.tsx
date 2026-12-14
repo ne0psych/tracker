@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { addDays, describeSchedule, isDueOn, toDateKey } from "@ne0/domain";
+import { addDays, describeSchedule, isDueOn, localDateKey } from "@ne0/domain";
 import { Pencil, RefreshCcw } from "lucide-react";
 import { db, type Habit } from "../db/db.js";
 import { parseSchedule } from "../data/queries.js";
@@ -12,6 +12,7 @@ import { Button } from "../ui/button.js";
 import { Card, CardContent } from "../ui/card.js";
 import { Sheet } from "../ui/sheet.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 interface HeatCell { date: string; due: boolean; logged: boolean }
 
@@ -31,8 +32,9 @@ export default function HabitDetail(): JSX.Element {
   }, [habitId]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   if (!habit) {
     return (
@@ -42,7 +44,7 @@ export default function HabitDetail(): JSX.Element {
     );
   }
 
-  const today = toDateKey(new Date());
+  const today = localDateKey(new Date());
   const schedule = parseSchedule(habit.scheduleJson);
 
   const cells: HeatCell[] = [];
@@ -83,7 +85,7 @@ export default function HabitDetail(): JSX.Element {
         <Card>
           <CardContent className="p-5">
             <p className="text-sm font-semibold">{loggedDue} of {dueCells.length} due days</p>
-            <Progress value={pct} className="mt-2" />
+            <Progress label={`${habit.name} progress`} value={pct} className="mt-2" />
             <div className="mt-4 grid grid-cols-[repeat(26,1fr)] gap-[3px]">
               {cells.map((c) => (
                 <div

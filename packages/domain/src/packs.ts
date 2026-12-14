@@ -14,8 +14,9 @@ import {
   normalizeStatus,
   type NormalizedReport,
 } from "./bounty.js";
+import { localDateKey } from "./streak.js";
 
-export type PackType = "plan" | "goals" | "tasks" | "habits" | "blocks" | "findings";
+export type PackType = "plan" | "goals" | "tasks" | "habits" | "blocks" | "findings" | "trackers";
 
 export interface PackRow {
   [k: string]: unknown;
@@ -36,6 +37,8 @@ export interface RawPack {
   keyResults?: PackRow[];
   tasks?: PackRow[];
   tracks?: PackRow[];
+  trackers?: PackRow[];
+  trackerEntries?: PackRow[];
   findings?: PackRow[];
 }
 
@@ -50,15 +53,22 @@ export interface NormalizedPack {
   milestones: {
     id: string; planId?: string; title: string; date?: string; done: boolean; orderIndex: number;
   }[];
+  phases: {
+    id: string; planId: string; title: string; description?: string;
+    startDate?: string; endDate?: string; trackId?: string; tag?: string; orderIndex: number;
+  }[];
+  planTracks: {
+    id: string; planId?: string; name: string; colorKey?: string; description?: string; orderIndex: number;
+  }[];
   topics: {
     id: string; planId?: string; title: string; orderIndex: number; current: boolean;
   }[];
   labs: {
-    id: string; planId?: string; title: string; done: boolean; orderIndex: number;
+    id: string; planId?: string; title: string; description?: string; kind?: string; done: boolean; orderIndex: number;
   }[];
   blocks: {
     id: string; planId?: string; title: string; startMinutes: number; durationMinutes: number;
-    kind: string; done: boolean; minimal: boolean;
+    kind: string; scheduleJson?: string; description?: string; done: boolean; minimal: boolean;
   }[];
   habits: {
     id: string; name: string; description: string; colorKey: string;
@@ -76,6 +86,14 @@ export interface NormalizedPack {
   tasks: {
     id: string; title: string; description?: string; date?: string; done: boolean;
     planId?: string; goalId?: string; groupKey?: string; priority?: number; orderIndex: number;
+  }[];
+  trackers: {
+    id: string; name: string; type: "number" | "duration" | "rating" | "checklist" | "text";
+    direction: "up" | "down" | "none"; unit: string; target?: number; templateKey?: string; configJson?: string;
+    createdAt: number; updatedAt?: number;
+  }[];
+  trackerEntries: {
+    id: string; trackerId: string; date: string; value: string; note?: string; dataJson?: string; createdAt: number; updatedAt?: number;
   }[];
   /** findings packs → bounty reports (deduped later on platform+reportRef) */
   bountyReports: NormalizedReport[];
@@ -108,18 +126,28 @@ function bool(row: PackRow, key: string, fallback = false): boolean {
   return typeof v === "boolean" ? v : fallback;
 }
 
+function jsonStr(row: PackRow, key: string): string | undefined {
+  const value = str(row, key);
+  if (!value) return undefined;
+  try { JSON.parse(value); return value; } catch { return undefined; }
+}
+
 /** Android habit schedule JSON-string → web Schedule JSON-string. */
 export function mapSchedule(raw: string | undefined): string {
   if (!raw) return "daily";
   try {
     const s = JSON.parse(raw) as { type?: string; days?: number[]; n?: number; anchor?: string };
-    if (s.type === "weekdays" && Array.isArray(s.days)) return JSON.stringify({ weekdays: s.days });
-    if (s.type === "every_n_days" && typeof s.n === "number") {
-      return JSON.stringify({ everyN: s.n, anchor: typeof s.anchor === "string" ? s.anchor : new Date().toISOString().slice(0, 10) });
+    if (s.type === "daily") return "daily";
+    if (s.type === "weekdays" && Array.isArray(s.days) && s.days.every((d) => Number.isInteger(d) && d >= 1 && d <= 7)) {
+      return JSON.stringify({ weekdays: [...new Set(s.days)] });
     }
-    return "daily";
+    if (s.type === "every_n_days" && Number.isInteger(s.n) && s.n! >= 1 && s.n! <= 400 &&
+        (!s.anchor || /^\d{4}-\d{2}-\d{2}$/.test(s.anchor))) {
+      return JSON.stringify({ everyN: s.n, anchor: typeof s.anchor === "string" ? s.anchor : localDateKey(new Date()) });
+    }
+    return JSON.stringify({ weekdays: [] });
   } catch {
-    return "daily";
+    return JSON.stringify({ weekdays: [] });
   }
 }
 
@@ -134,7 +162,8 @@ export function extractPack(text: string): RawPack | null {
     if (start < 0 || end <= start) continue;
     try {
       const parsed = JSON.parse(c.slice(start, end + 1)) as RawPack;
-      if (parsed && typeof parsed === "object" && typeof parsed.packType === "string" && parsed.schemaVersion) {
+      const supportedTypes: PackType[] = ["plan", "goals", "tasks", "habits", "blocks", "findings", "trackers"];
+      if (parsed && typeof parsed === "object" && supportedTypes.includes(parsed.packType) && parsed.schemaVersion === 1) {
         return parsed;
       }
     } catch {
@@ -149,18 +178,22 @@ export function normalizePack(pack: RawPack): NormalizedPack {
   const out: NormalizedPack = {
     packType: pack.packType,
     name: pack.name ?? `${pack.packType} pack`,
-    plans: [], milestones: [], topics: [], labs: [], blocks: [],
-    habits: [], goals: [], keyResults: [], tasks: [], bountyReports: [], warnings,
+    plans: [], milestones: [], phases: [], topics: [], labs: [], blocks: [],
+    planTracks: [], habits: [], goals: [], keyResults: [], tasks: [], trackers: [], trackerEntries: [], bountyReports: [], warnings,
   };
+
+  const firstPlanId = pack.plans?.[0] ? str(pack.plans[0], "id") : undefined;
 
   const trackNames = new Map<string, string>();
   for (const t of pack.tracks ?? []) {
     const id = str(t, "id");
     const name = str(t, "name");
-    if (id && name) trackNames.set(id, name);
-  }
-  if (pack.tracks && pack.tracks.length > 0) {
-    warnings.push(`Tracks (${pack.tracks.length}) have no dedicated table on web — track names are prefixed onto block titles where referenced.`);
+    if (!id || !name) { warnings.push("track row missing id/name — skipped."); continue; }
+    trackNames.set(id, name);
+    out.planTracks.push({
+      id, name, planId: str(t, "planId") ?? firstPlanId, colorKey: str(t, "colorKey"),
+      description: str(t, "description"), orderIndex: num(t, "orderIndex", out.planTracks.length),
+    });
   }
 
   // plans
@@ -179,7 +212,7 @@ export function normalizePack(pack: RawPack): NormalizedPack {
       locked: bool(p, "locked", false),
     });
   }
-  const firstPlanId = out.plans[0]?.id;
+  const normalizedPlanId = out.plans[0]?.id ?? firstPlanId;
 
   // milestones (label → title; uncertain dates keep whenLabel in the title)
   for (const m of pack.milestones ?? []) {
@@ -194,26 +227,26 @@ export function normalizePack(pack: RawPack): NormalizedPack {
     if (note) title = `${title} — ${note}`;
     out.milestones.push({
       id, title, date,
-      planId: str(m, "planId") ?? firstPlanId,
+      planId: str(m, "planId") ?? normalizedPlanId,
       done: bool(m, "done", false),
       orderIndex: num(m, "orderIndex", out.milestones.length),
     });
   }
 
-  // phases + roadmap-ish planEntries → topics (visible in the Roadmap tab)
+  // Preserve phase records separately so dates, track metadata and descriptions survive import.
   for (const ph of pack.phases ?? []) {
     const id = str(ph, "id");
     const title = str(ph, "title");
     if (!id || !title) { warnings.push("phase row missing id/title — skipped."); continue; }
-    const tag = str(ph, "tag");
-    const whenLabel = str(ph, "whenLabel");
-    let full = tag ? `${tag} · ${title}` : title;
-    if (whenLabel) full = `${full} (${whenLabel})`;
-    out.topics.push({
-      id, title: full,
-      planId: str(ph, "planId") ?? firstPlanId,
-      orderIndex: num(ph, "orderIndex", out.topics.length),
-      current: bool(ph, "done", false) === false && out.topics.length === 0,
+    out.phases.push({
+      id, title,
+      planId: str(ph, "planId") ?? normalizedPlanId ?? "",
+      description: str(ph, "description"),
+      startDate: str(ph, "startDate"),
+      endDate: str(ph, "endDate"),
+      trackId: str(ph, "trackId"),
+      tag: str(ph, "tag") ?? str(ph, "whenLabel"),
+      orderIndex: num(ph, "orderIndex", out.phases.length),
     });
   }
   for (const e of pack.planEntries ?? []) {
@@ -221,23 +254,21 @@ export function normalizePack(pack: RawPack): NormalizedPack {
     const title = str(e, "title");
     if (!id || !title) { warnings.push("planEntry row missing id/title — skipped."); continue; }
     const kind = str(e, "kind") ?? "fact";
-    const planId = str(e, "planId") ?? firstPlanId;
+    const planId = str(e, "planId") ?? normalizedPlanId;
     if (kind === "vision" || kind === "priority" || kind === "fact" || kind === "rule" || kind === "mantra" || kind === "weekly_hour" || kind === "nutrition" || kind === "run" || kind === "cve_finding" || kind === "month_row" || kind === "bscp_topic") {
       let full = title;
       if (kind === "priority") {
         const rank = num(e, "num1", 0);
         const subtitle = str(e, "subtitle");
         full = `#${rank} ${title}${subtitle ? ` — ${subtitle}` : ""}`;
-      } else if (kind !== "vision") {
-        full = `[${kind}] ${title}`;
-      }
+      } else if (kind !== "vision") full = title;
       if (kind === "vision") {
-        out.labs.push({ id, title: full, planId, done: bool(e, "boolFlag", false), orderIndex: num(e, "orderIndex", out.labs.length) });
+        out.labs.push({ id, title: full, planId, done: bool(e, "boolFlag", false), orderIndex: num(e, "orderIndex", out.labs.length), description: str(e, "body") ?? str(e, "subtitle"), kind });
       } else if (kind === "month_row" || kind === "bscp_topic") {
         const month = str(e, "groupKey");
         out.topics.push({ id, title: month ? `${title} (${month})` : full, planId, orderIndex: num(e, "orderIndex", out.topics.length), current: false });
       } else {
-        out.labs.push({ id, title: full, planId, done: false, orderIndex: num(e, "orderIndex", out.labs.length) });
+        out.labs.push({ id, title: full, planId, done: false, orderIndex: num(e, "orderIndex", out.labs.length), description: [str(e, "subtitle"), str(e, "body")].filter(Boolean).join(" — ") || undefined, kind });
       }
     } else {
       warnings.push(`planEntry kind "${kind}" not mapped — skipped.`);
@@ -258,12 +289,26 @@ export function normalizePack(pack: RawPack): NormalizedPack {
     list.push(b);
     byTemplate.set(tid, list);
   }
+  let missingBlockDurations = false;
   for (const [tid, blocks] of byTemplate) {
     const template = templates.get(tid);
     const shortName = (template && (str(template, "shortName") ?? str(template, "name"))) ?? "";
     const rule = template ? str(template, "rule") : undefined;
-    if (rule && !rule.includes("daily")) {
-      warnings.push(`Template "${shortName || tid}" has a day rule (${rule.slice(0, 40)}…) — web v1 imports template blocks as every-day blocks, prefixed with the template name.`);
+    let scheduleJson: string | undefined;
+    if (rule) {
+      try {
+        const parsed = JSON.parse(rule) as { type?: string; days?: unknown; n?: unknown; anchor?: unknown };
+        if (parsed.type === "daily") scheduleJson = "daily";
+        else if (parsed.type === "weekdays" && Array.isArray(parsed.days) && parsed.days.every((d) => Number.isInteger(d) && Number(d) >= 1 && Number(d) <= 7)) {
+          scheduleJson = JSON.stringify({ weekdays: parsed.days });
+        } else if (parsed.type === "every_n_days" && typeof parsed.n === "number" && Number.isInteger(parsed.n) && parsed.n > 0 && typeof parsed.anchor === "string") {
+          scheduleJson = JSON.stringify({ everyN: parsed.n, anchor: parsed.anchor });
+        } else {
+          warnings.push(`Template "${shortName || tid}" has an unsupported day rule; its blocks were imported without a recurrence rule.`);
+        }
+      } catch {
+        warnings.push(`Template "${shortName || tid}" has an invalid day rule; its blocks were imported without a recurrence rule.`);
+      }
     }
     const sorted = [...blocks].sort((a, b) => num(a, "orderIndex", 0) - num(b, "orderIndex", 0));
     sorted.forEach((b, i) => {
@@ -273,20 +318,30 @@ export function normalizePack(pack: RawPack): NormalizedPack {
       const trackId = str(b, "trackId");
       const trackName = trackId ? trackNames.get(trackId) : undefined;
       if (!title) { warnings.push(`templateBlock ${id} missing title — skipped.`); return; }
-      const nextStart = sorted[i + 1] ? num(sorted[i + 1]!, "startMinutes", startMinutes + 60) : startMinutes + 60;
-      const duration = Math.min(240, Math.max(15, nextStart - startMinutes || 60));
+      const suppliedDuration = b["durationMinutes"];
+      const nextStart = i < sorted.length - 1 ? num(sorted[i + 1]!, "startMinutes", startMinutes + 60) : undefined;
+      const inferredDuration = nextStart !== undefined && nextStart > startMinutes ? nextStart - startMinutes : undefined;
+      const duration = typeof suppliedDuration === "number" && Number.isFinite(suppliedDuration) && suppliedDuration > 0
+        ? Math.min(240, Math.max(15, suppliedDuration))
+        : inferredDuration ? Math.min(240, Math.max(15, inferredDuration)) : 60;
+      if (!(typeof suppliedDuration === "number" && Number.isFinite(suppliedDuration) && suppliedDuration > 0) && !inferredDuration) {
+        missingBlockDurations = true;
+      }
       out.blocks.push({
         id,
-        planId: (template ? str(template, "planId") : undefined) ?? firstPlanId,
+        planId: (template ? str(template, "planId") : undefined) ?? normalizedPlanId,
         title: `${trackName ? `[${trackName}] ` : ""}${shortName ? `${shortName} · ` : ""}${title}`,
         startMinutes,
         durationMinutes: duration,
         kind: str(b, "kind") ?? "block",
+        scheduleJson,
+        description: str(b, "description"),
         done: false,
         minimal: false,
       });
     });
   }
+  if (missingBlockDurations) warnings.push("Template blocks without a supplied duration default to 60 minutes; adjust these estimates to fit your routine.");
 
   // habits
   for (const h of pack.habits ?? []) {
@@ -344,6 +399,44 @@ export function normalizePack(pack: RawPack): NormalizedPack {
     });
   }
 
+  // User-defined metric trackers and their explicitly supplied observations.
+  const trackerTypes = new Set(["number", "duration", "rating", "checklist", "text"]);
+  const trackerDirections = new Set(["up", "down", "none"]);
+  for (const t of pack.trackers ?? []) {
+    const id = str(t, "id");
+    const name = str(t, "name");
+    const rawType = str(t, "type") ?? "number";
+    if (!id || !name) { warnings.push("tracker row missing id/name — skipped."); continue; }
+    if (!trackerTypes.has(rawType)) { warnings.push(`Tracker "${name}" has unsupported type "${rawType}" — skipped.`); continue; }
+    const rawDirection = str(t, "direction") ?? "none";
+    out.trackers.push({
+      id, name, type: rawType as NormalizedPack["trackers"][number]["type"],
+      direction: (trackerDirections.has(rawDirection) ? rawDirection : "none") as NormalizedPack["trackers"][number]["direction"],
+      unit: str(t, "unit") ?? "", target: typeof t.target === "number" && Number.isFinite(t.target) ? t.target : undefined,
+      templateKey: str(t, "templateKey"), configJson: jsonStr(t, "configJson"),
+      createdAt: num(t, "createdAt", 0), updatedAt: typeof t.updatedAt === "number" ? t.updatedAt : undefined,
+    });
+  }
+  for (const e of pack.trackerEntries ?? []) {
+    const id = str(e, "id");
+    const trackerId = str(e, "trackerId");
+    const date = str(e, "date");
+    const rawValue = e.value;
+    const value = typeof rawValue === "string" || typeof rawValue === "number" || typeof rawValue === "boolean"
+      ? String(rawValue) : undefined;
+    const parsedDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00.000Z`) : null;
+    const validDate = !!parsedDate && !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === date;
+    if (!id || !trackerId || !validDate || !value) {
+      warnings.push("tracker entry missing a stable id, trackerId, ISO date, or value — skipped.");
+      continue;
+    }
+    out.trackerEntries.push({
+      id, trackerId, date, value, note: str(e, "note"),
+      dataJson: jsonStr(e, "dataJson"),
+      createdAt: num(e, "createdAt", 0), updatedAt: typeof e.updatedAt === "number" ? e.updatedAt : undefined,
+    });
+  }
+
   // findings packs → bounty reports. The notes field carries the FULL report
   // (summary, steps, impact, remediation, PoC, timeline, triager comments)
   // so the user can read everything in-app without visiting the platform.
@@ -390,7 +483,6 @@ export function normalizePack(pack: RawPack): NormalizedPack {
 
 ${body.trim()}` : body.trim());
     };
-    addSection(null, str(f, "notes") ?? str(f, "notesMd"));
     addSection(null, str(f, "notes") ?? str(f, "notesMd"));
     addSection(null, str(f, "description") ?? str(f, "summary"));
     addSection("Steps to reproduce", str(f, "steps") ?? str(f, "stepsToReproduce"));

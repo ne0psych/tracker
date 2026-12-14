@@ -4,8 +4,9 @@
  * Everything lives in Dexie and syncs across devices via the E2EE sync.
  */
 
-import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { CloudDownload, ExternalLink, Plus, Trash2 } from "lucide-react";
+import { localDateKey } from "@ne0/domain";
 import { db, uuid, type PracticeLog, type PracticePlatform } from "../db/db.js";
 import { Page, PageHeader, StatCard, EmptyState } from "../ui/misc.js";
 import { Badge } from "../ui/badge.js";
@@ -16,6 +17,7 @@ import { Tabs } from "../ui/tabs.js";
 import { Callout } from "../ui/misc.js";
 import { useIdentity } from "../state/identity.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 const PLATFORMS: { key: PracticePlatform; label: string; ownerOnly?: boolean; urlBase: string }[] = [
   { key: "leetcode", label: "LeetCode", urlBase: "https://leetcode.com/u/" },
@@ -40,7 +42,7 @@ interface StatsRecord {
 
 export default function Practice(): JSX.Element {
   const identity = useIdentity();
-  const isOwner = identity.role !== "member";
+  const isOwner = identity.role === "owner";
   const visiblePlatforms = PLATFORMS.filter((p) => isOwner || !p.ownerOnly);
   const [tab, setTab] = useState<PracticePlatform>(visiblePlatforms[0]!.key);
   const [logs, setLogs] = useState<PracticeLog[]>([]);
@@ -53,24 +55,30 @@ export default function Practice(): JSX.Element {
   const [err, setErr] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
   const [logDraft, setLogDraft] = useState({ title: "", kind: "", difficulty: "", url: "", notes: "" });
+  const profileInputsRef = useRef<HTMLDivElement>(null);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (preserveFocusedInputs = false) => {
     setLogs(await db.practiceLogs.where("platform").equals(tab).reverse().sortBy("createdAt"));
     const prof = await db.practiceProfiles.get(tab);
     setProfile(prof ? { handle: prof.handle, meta: prof.meta, lastStats: prof.lastStats, lastFetchedAt: prof.lastFetchedAt } : null);
-    setHandle(prof?.handle ?? "");
+    const inputsAreFocused = preserveFocusedInputs && !!profileInputsRef.current?.contains(document.activeElement);
+    if (!inputsAreFocused) setHandle(prof?.handle ?? "");
     if (prof?.meta) {
       try {
         const meta = JSON.parse(prof.meta) as { token?: string; userId?: string };
-        setHtbToken(meta.token ?? "");
-        setHtbUserId(meta.userId ?? "");
+        if (!inputsAreFocused) {
+          setHtbToken(meta.token ?? "");
+          setHtbUserId(meta.userId ?? "");
+        }
       } catch { /* ignore */ }
     }
   }, [tab]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  const refreshAfterSync = useCallback(() => refresh(true), [refresh]);
+  useSyncRefresh(refreshAfterSync);
 
   useEffect(() => {
     identity.refresh();
@@ -128,7 +136,7 @@ export default function Practice(): JSX.Element {
     await db.practiceLogs.add({
       id: uuid(),
       platform: tab,
-      date: new Date().toISOString().slice(0, 10),
+      date: localDateKey(new Date()),
       kind: logDraft.kind || KINDS[tab][0] || "",
       title,
       difficulty: logDraft.difficulty || undefined,
@@ -146,7 +154,7 @@ export default function Practice(): JSX.Element {
     for (let i = 13; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      const key = d.toISOString().slice(0, 10);
+      const key = localDateKey(d);
       days.push({ date: key, n: logs.filter((l) => l.date === key).length });
     }
     return days;
@@ -174,7 +182,7 @@ export default function Practice(): JSX.Element {
         {/* Connect + fetch */}
         <Card>
           <CardContent className="grid gap-3 p-4">
-            <div className="flex flex-wrap items-end gap-3">
+            <div ref={profileInputsRef} className="flex flex-wrap items-end gap-3">
               <Field label={tab === "hackthebox" ? "HTB account id (numeric)" : "Handle / username"} className="flex-1 min-w-40">
                 <Input
                   value={handle}
@@ -301,12 +309,12 @@ export default function Practice(): JSX.Element {
                 {logs.slice(0, 30).map((l) => (
                   <div key={l.id} className="flex items-center gap-3 px-2 py-2.5">
                     <div className="min-w-0 flex-1">
-                      <p className="flex items-center gap-2 truncate text-sm font-medium">
+                      <p className="flex min-w-0 flex-wrap items-center gap-2 break-words text-sm font-medium leading-5">
                         {l.title}
                         {l.difficulty && <Badge variant="outline" className="capitalize">{l.difficulty}</Badge>}
                         <span className="font-mono text-[10px] text-muted-foreground">{l.kind}</span>
                       </p>
-                      {l.notes && <p className="truncate text-xs text-muted-foreground">{l.notes}</p>}
+                      {l.notes && <p className="break-words text-xs leading-4 text-muted-foreground">{l.notes}</p>}
                     </div>
                     {l.url && (
                       <a href={l.url} target="_blank" rel="noopener noreferrer" aria-label="Open link" className="text-muted-foreground hover:text-foreground">

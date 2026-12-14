@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { addDays, describeSchedule, isoWeekday, parseDate, toDateKey } from "@ne0/domain";
+import { addDays, describeSchedule, isoWeekday, localDateKey, parseDate } from "@ne0/domain";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Lightbulb, PenLine, Plus } from "lucide-react";
 import { db, type Habit, type PlanBlock, type Task } from "../db/db.js";
 import { blocksForDate, habitsDueOn, minutesToHHMM, parseSchedule, tasksForDate } from "../data/queries.js";
@@ -18,13 +18,14 @@ import { Card, CardContent } from "../ui/card.js";
 import { Input } from "../ui/input.js";
 import { Progress } from "../ui/misc.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export default function Today(): JSX.Element {
   const navigate = useNavigate();
-  const [date, setDate] = useState(toDateKey(new Date()));
+  const [date, setDate] = useState(localDateKey(new Date()));
   const [points, setPoints] = useState({ points: 0, goal: 20 });
   const [blocks, setBlocks] = useState<PlanBlock[]>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
@@ -32,7 +33,7 @@ export default function Today(): JSX.Element {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [newTask, setNewTask] = useState("");
 
-  const today = toDateKey(new Date());
+  const today = localDateKey(new Date());
   const isToday = date === today;
 
   const refresh = useCallback(async () => {
@@ -51,8 +52,9 @@ export default function Today(): JSX.Element {
   }, [date]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   const d = parseDate(date);
   const dateLabel = `${WD[(isoWeekday(date) - 1 + 7) % 7]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
@@ -60,10 +62,14 @@ export default function Today(): JSX.Element {
   const ticked = habits.filter((h) => logged.get(h.id) !== undefined).length;
 
   async function toggleBlock(b: PlanBlock, minimal = false) {
-    if (b.done) await db.planBlocks.update(b.id, { done: false, minimal: false });
-    else await db.planBlocks.update(b.id, { done: true, minimal });
+    const done = !b.done;
+    if (b.date == null) {
+      await db.planBlockLogs.put({ id: `${b.id}:${date}`, blockId: b.id, date, done, minimal: done && minimal, updatedAt: Date.now() });
+    } else {
+      await db.planBlocks.update(b.id, { done, minimal: done && minimal });
+    }
     await recomputeDayPoints(date);
-    refresh();
+    await refresh();
   }
 
   async function toggleHabit(h: Habit) {
@@ -110,7 +116,7 @@ export default function Today(): JSX.Element {
                 <span className="font-semibold">{points.points} / {points.goal} pts</span>
                 {points.points >= points.goal && <Badge variant="success">goal met</Badge>}
               </div>
-              <Progress value={points.goal ? points.points / points.goal : 0} />
+              <Progress label="Today’s points" value={points.goal ? points.points / points.goal : 0} />
             </div>
             <CalendarDays className="size-5 text-muted-foreground" />
           </CardContent>
@@ -126,21 +132,18 @@ export default function Today(): JSX.Element {
               ) : (
                 <div className="divide-y divide-border">
                   {blocks.map((b) => (
-                    <div key={b.id} className="flex items-center gap-3 px-2 py-2.5">
+                    <div key={b.id} className="flex min-w-0 items-start gap-2 px-1.5 py-3 sm:items-center sm:gap-3 sm:px-2 sm:py-2.5">
                       <button
                         type="button"
                         aria-label={b.done ? `Undo ${b.title}` : `Complete ${b.title}`}
                         onClick={() => toggleBlock(b)}
-                        className={cn(
-                          "flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
-                          b.done ? "border-primary bg-primary text-primary-foreground" : "border-border",
-                        )}
+                        className="flex size-11 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-accent/60"
                       >
-                        {b.done && <Check className="size-3" />}
+                        <span className={cn("flex size-5 items-center justify-center rounded-full border-2 transition-colors", b.done ? "border-primary bg-primary text-primary-foreground" : "border-border")}>{b.done && <Check className="size-3" />}</span>
                       </button>
                       <div className="min-w-0 flex-1">
-                        <p className={cn("truncate text-sm font-medium", b.done && "text-muted-foreground line-through")}>{b.title}</p>
-                        <p className="font-mono text-xs text-muted-foreground">{minutesToHHMM(b.startMinutes)} · {b.durationMinutes} min</p>
+                        <p className={cn("break-words text-[15px] font-medium leading-5", b.done && "text-muted-foreground line-through")}>{b.title}</p>
+                        <p className="mt-0.5 font-mono text-xs tabular-nums text-muted-foreground">{minutesToHHMM(b.startMinutes)} · {b.durationMinutes} min</p>
                       </div>
                       {!b.done && (
                         <Button variant="outline" size="sm" onClick={() => toggleBlock(b, true)}>
@@ -171,20 +174,17 @@ export default function Today(): JSX.Element {
                   {habits.map((h) => {
                     const done = logged.get(h.id) !== undefined;
                     return (
-                      <div key={h.id} className="flex items-center gap-3 px-2 py-2.5">
+                      <div key={h.id} className="flex min-w-0 items-start gap-2 px-1.5 py-3 sm:items-center sm:gap-3 sm:px-2 sm:py-2.5">
                         <button
                           type="button"
                           aria-label={done ? `Unlog ${h.name}` : `Log ${h.name}`}
                           onClick={() => toggleHabit(h)}
-                          className={cn(
-                            "flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
-                            done ? "border-primary bg-primary text-primary-foreground" : "border-border",
-                          )}
+                          className="flex size-11 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-accent/60"
                         >
-                          {done && <Check className="size-3" />}
+                          <span className={cn("flex size-5 items-center justify-center rounded-full border-2 transition-colors", done ? "border-primary bg-primary text-primary-foreground" : "border-border")}>{done && <Check className="size-3" />}</span>
                         </button>
-                        <p className={cn("flex-1 truncate text-sm font-medium", done && "text-muted-foreground line-through")}>{h.name}</p>
-                        <span className="font-mono text-xs text-muted-foreground">{describeSchedule(parseSchedule(h.scheduleJson))}</span>
+                        <p className={cn("min-w-0 flex-1 break-words pt-2.5 text-[15px] font-medium leading-5 sm:pt-0", done && "text-muted-foreground line-through")}>{h.name}</p>
+                        <span className="shrink-0 pt-3 font-mono text-[11px] text-muted-foreground sm:pt-0 sm:text-xs">{describeSchedule(parseSchedule(h.scheduleJson))}</span>
                       </div>
                     );
                   })}
@@ -214,20 +214,17 @@ export default function Today(): JSX.Element {
               {tasks.length > 0 && (
                 <div className="mt-2 divide-y divide-border">
                   {tasks.map((t) => (
-                    <div key={t.id} className="flex items-center gap-3 px-1 py-2.5">
+                    <div key={t.id} className="flex min-w-0 items-start gap-2 px-1 py-3 sm:items-center sm:gap-3 sm:py-2.5">
                       <button
                         type="button"
                         aria-label={t.done ? `Reopen ${t.title}` : `Complete ${t.title}`}
                         onClick={() => toggleTask(t).then(refresh)}
-                        className={cn(
-                          "flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
-                          t.done ? "border-primary bg-primary text-primary-foreground" : "border-border",
-                        )}
+                        className="flex size-11 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-accent/60"
                       >
-                        {t.done && <Check className="size-3" />}
+                        <span className={cn("flex size-5 items-center justify-center rounded-full border-2 transition-colors", t.done ? "border-primary bg-primary text-primary-foreground" : "border-border")}>{t.done && <Check className="size-3" />}</span>
                       </button>
                       <div className="min-w-0 flex-1">
-                        <p className={cn("truncate text-sm font-medium", t.done && "text-muted-foreground line-through")}>{t.title}</p>
+                        <p className={cn("break-words text-[15px] font-medium leading-5", t.done && "text-muted-foreground line-through")}>{t.title}</p>
                         {t.recurrenceJson && (
                           <p className="font-mono text-xs text-muted-foreground">
                             {describeSchedule(parseSchedule(t.recurrenceJson))}

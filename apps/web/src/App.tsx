@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Component, lazy, Suspense, useEffect, useState, type ErrorInfo } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { db } from "./db/db.js";
 import Home from "./routes/Home.js";
@@ -7,6 +7,39 @@ import Today from "./routes/Today.js";
 import LockScreen, { isUnlocked, markLocked } from "./routes/Lock.js";
 import { AppShell } from "./components/shell/app-shell.js";
 import { useIdentity } from "./state/identity.js";
+import { isEnrolled, subscribeSync, syncNow } from "./data/sync.js";
+
+const CONTENT_TABLES = [
+  "plans", "planBlocks", "planBlockLogs", "planLabs", "planMilestones", "planTopics", "planPhases", "planTracks", "planRuns",
+  "goals", "keyResults", "habits", "habitLogs", "tasks", "journalEntries", "notes", "trackers",
+  "trackerEntries", "pages", "pageWidgets", "parkedIdeas", "reminders", "focusSessions", "streakDays",
+  "reviews", "practiceProfiles", "practiceLogs", "readingList", "bountyReports",
+] as const;
+
+async function workspaceIsInitialized(): Promise<boolean> {
+  const [legacyMarker, sharedMarker] = await Promise.all([
+    db.meta.get("onboardingDone"),
+    db.settings.get("onboardingDone"),
+  ]);
+  if (legacyMarker || sharedMarker) {
+    if (!sharedMarker) await db.settings.put({ key: "onboardingDone", value: legacyMarker!.value });
+    return true;
+  }
+
+  // Existing installs may predate the shared onboarding marker. Any real workspace
+  // content means setup is already complete; migrate that fact to the syncable table.
+  for (const name of CONTENT_TABLES) {
+    if (await db.table(name).limit(1).count()) {
+      const value = new Date().toISOString();
+      await Promise.all([
+        db.settings.put({ key: "onboardingDone", value }),
+        db.meta.put({ key: "onboardingDone", value }),
+      ]);
+      return true;
+    }
+  }
+  return false;
+}
 
 // Route-level code splitting — Home/Onboarding/Today eager, rest on demand.
 const Plans = lazy(() => import("./routes/Plans.js"));
@@ -38,27 +71,108 @@ const Reading = lazy(() => import("./routes/Reading.js"));
 const Bounty = lazy(() => import("./routes/Bounty.js"));
 const BountyDetail = lazy(() => import("./routes/BountyDetail.js"));
 
-const R = (el: React.ReactNode) => <Suspense fallback={<div className="p-6" />}>{el}</Suspense>;
+class RouteErrorBoundary extends Component<{ children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo): void {
+    // Keep implementation details out of the interface; the reload action lets
+    // a user recover from a broken lazy chunk after a deployment.
+  }
+
+  render(): React.ReactNode {
+    if (this.state.failed) {
+      return (
+        <section className="mx-auto my-8 max-w-xl rounded-2xl border border-border bg-card p-6" role="alert">
+          <h2 className="font-semibold">This page could not be opened</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Reload Ne0 to retry. Your saved workspace data is unchanged.</p>
+          <button className="mt-4 min-h-11 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground" onClick={() => window.location.reload()}>
+            Reload page
+          </button>
+        </section>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const R = (el: React.ReactNode) => (
+  <RouteErrorBoundary>
+    <Suspense
+      fallback={
+        <div className="mx-auto flex min-h-64 max-w-5xl items-center justify-center p-6" role="status" aria-live="polite">
+          <span className="size-5 animate-spin rounded-full border-2 border-primary/25 border-t-primary" aria-hidden="true" />
+          <span className="sr-only">Loading page…</span>
+        </div>
+      }
+    >
+      {el}
+    </Suspense>
+  </RouteErrorBoundary>
+);
 
 /** Bounty module is owner-only — members land on the dashboard. */
 function OwnerOnly({ children }: { children: React.ReactNode }): JSX.Element {
   const role = useIdentity((s) => s.role);
+  const loaded = useIdentity((s) => s.loaded);
+  if (!loaded) return <div className="grid min-h-64 place-items-center text-sm text-muted-foreground" role="status">Checking access…</div>;
   if (role === "member") return <Navigate to="/" replace />;
+  if (role !== "owner") return <Navigate to="/__gate" replace />;
   return <>{children}</>;
 }
 
 export default function App() {
   const [onboardingDone, setOnboardingDone] = useState<boolean | null>(null);
   const [locked, setLocked] = useState(false);
+  const [startupError, setStartupError] = useState<string | null>(null);
 
   useEffect(() => {
-    (async () => {
-      const [appLockRow, onboardingRow] = await Promise.all([
-        db.meta.get("appLock"),
-        db.meta.get("onboardingDone"),
-      ]);
-      setOnboardingDone(onboardingRow !== undefined);
-      if (appLockRow?.value === "1" && !isUnlocked()) setLocked(true);
+    let active = true;
+    let bootstrapped = false;
+    const refreshWorkspaceState = async () => {
+      try {
+        const done = await workspaceIsInitialized();
+        if (active) {
+          setOnboardingDone(done);
+          setStartupError(null);
+        }
+      } catch (error) {
+        if (active) setStartupError(error instanceof Error ? error.message : "Could not open your workspace.");
+      }
+    };
+    const unsubscribeSync = subscribeSync((state) => {
+      if (bootstrapped && state.status === "idle") void refreshWorkspaceState();
+    });
+    void (async () => {
+      try {
+        const [appLockRow, doneLocally] = await Promise.all([
+          db.meta.get("appLock"),
+          workspaceIsInitialized(),
+        ]);
+        if (!active) return;
+        if (appLockRow?.value === "1" && !isUnlocked()) setLocked(true);
+
+        // Don't route a returning device into setup until its first cloud pull has had
+        // a chance to restore the shared completion marker and workspace content.
+        if (!doneLocally && isEnrolled()) {
+          await Promise.race([
+            syncNow().then(() => undefined, () => undefined),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 12_000)),
+          ]);
+        }
+        if (active) {
+          await refreshWorkspaceState();
+          bootstrapped = true;
+        }
+      } catch (error) {
+        if (active) {
+          setStartupError(error instanceof Error ? error.message : "Could not open your workspace.");
+          bootstrapped = true;
+        }
+      }
     })();
 
     const onVis = () => {
@@ -69,20 +183,39 @@ export default function App() {
       });
     };
     document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
+    return () => {
+      active = false;
+      unsubscribeSync();
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, []);
 
-  if (onboardingDone === null) return null;
-  if (locked && onboardingDone) return <LockScreen onUnlock={() => setLocked(false)} />;
+  if (startupError) return (
+    <main className="grid min-h-dvh place-items-center bg-background p-6">
+      <section className="w-full max-w-md rounded-2xl border border-border bg-card p-6 text-center">
+        <h1 className="text-lg font-semibold">Your workspace could not be opened</h1>
+        <p className="mt-2 text-sm text-muted-foreground">{startupError}</p>
+        <button className="mt-5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" onClick={() => window.location.reload()}>Try again</button>
+      </section>
+    </main>
+  );
+  if (onboardingDone === null) return <div className="grid min-h-dvh place-items-center bg-background text-sm text-muted-foreground">Opening your workspace…</div>;
+  if (locked) return <LockScreen onUnlock={() => setLocked(false)} />;
+
+  const explicitlyStartingNewWorkspace = new URLSearchParams(window.location.search).get("new") === "1";
 
   return (
-    <AppShell>
+    <AppShell workspaceNeedsRestore={!onboardingDone}>
       <Routes>
         <Route
           path="/onboarding"
-          element={onboardingDone ? <Navigate to="/" replace /> : <Onboarding onDone={() => setOnboardingDone(true)} />}
+          element={onboardingDone || !explicitlyStartingNewWorkspace
+            ? <Navigate to="/" replace />
+            : <Onboarding onDone={() => setOnboardingDone(true)} />}
         />
-        <Route path="/" element={onboardingDone ? <Home /> : <Navigate to="/onboarding" replace />} />
+        {/* A blank local database can mean this device has not restored sync yet.
+            Never send a returning user into destructive-looking first-run setup. */}
+        <Route path="/" element={<Home />} />
         <Route path="/today" element={<Today />} />
 
         <Route path="/plans" element={R(<Plans />)} />

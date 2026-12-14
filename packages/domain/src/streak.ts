@@ -108,6 +108,14 @@ export function toDateKey(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+/** Calendar date in the device's local timezone (for "today" and real timestamps). */
+export function localDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export function addDays(date: string, days: number): string {
   const d = parseDate(date);
   d.setUTCDate(d.getUTCDate() + days);

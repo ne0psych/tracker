@@ -79,7 +79,7 @@ export default function Prompts(): JSX.Element {
     <Page>
       <PageHeader
         title="AI import prompts"
-        description={`Seed v${SEED.version} · verbatim from the Android app. Interview → JSON pack → import.`}
+        description={`Pack schema v${SEED.version} · app-ready prompts for creating and updating plans, trackers, and other records.`}
       />
 
       <div className="space-y-4">
@@ -130,7 +130,7 @@ export default function Prompts(): JSX.Element {
             </pre>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button className="flex-1 sm:flex-none" onClick={copy}>
-                {copied ? <Check /> : <Copy />} {copied ? "Copied ✓" : `Copy ${tab.label} prompt`}
+                {copied ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />} {copied ? "Copied" : `Copy ${tab.label} prompt`}
               </Button>
               <Button variant="secondary" onClick={() => { setPasteOpen(true); setError(null); setPreview(null); setResult(null); }}>
                 <ClipboardPaste /> Paste AI response

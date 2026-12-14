@@ -6,17 +6,14 @@ import { cn } from "../lib/utils.js";
 export function Page({
   children,
   className,
-  wide,
 }: {
   children: ReactNode;
   className?: string;
-  wide?: boolean;
 }): JSX.Element {
   return (
     <div
       className={cn(
-        "mx-auto w-full px-4 pb-24 pt-6 sm:px-6 lg:pb-10",
-        wide ? "max-w-5xl" : "max-w-3xl",
+        "mx-auto w-full max-w-5xl min-w-0 px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 sm:pt-6 lg:pb-10",
         className,
       )}
     >
@@ -35,12 +32,12 @@ export function PageHeader({
   actions?: ReactNode;
 }): JSX.Element {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
-        {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
+    <div className="mb-5 grid min-w-0 grid-cols-1 gap-3 sm:mb-6 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+      <div className="min-w-0">
+        <h1 className="break-words text-xl font-bold leading-7 tracking-tight sm:text-2xl sm:leading-8">{title}</h1>
+        {description && <p className="mt-1 max-w-prose break-words text-sm leading-5 text-muted-foreground">{description}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex w-full min-w-0 flex-wrap items-center gap-2 md:w-auto md:justify-end">{actions}</div>}
     </div>
   );
 }
@@ -62,18 +59,18 @@ export function StatCard({
   return (
     <div
       className={cn(
-        "rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/30",
+        "min-w-0 rounded-xl border border-border bg-card p-3 transition-colors hover:border-primary/30 sm:p-4",
         className,
       )}
     >
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <span className="min-w-0 break-words text-xs font-medium uppercase tracking-wide text-muted-foreground">
           {label}
         </span>
-        {Icon && <Icon className="size-4 text-muted-foreground" />}
+        {Icon && <Icon className="size-4 shrink-0 text-muted-foreground" />}
       </div>
-      <p className="mt-2 text-2xl font-bold tabular-nums">{value}</p>
-      {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
+      <p className="mt-2 min-w-0 break-words text-2xl font-bold tabular-nums">{value}</p>
+      {hint && <p className="mt-0.5 break-words text-xs leading-4 text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -90,14 +87,14 @@ export function EmptyState({
   action?: ReactNode;
 }): JSX.Element {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border px-6 py-14 text-center">
+    <section className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border px-6 py-14 text-center" role="status">
       <div className="flex size-11 items-center justify-center rounded-full bg-muted">
         <Icon className="size-5 text-muted-foreground" />
       </div>
-      <p className="font-semibold">{title}</p>
+      <h2 className="text-base font-semibold">{title}</h2>
       {description && <p className="max-w-sm text-sm text-muted-foreground">{description}</p>}
       {action && <div className="mt-2">{action}</div>}
-    </div>
+    </section>
   );
 }
 
@@ -105,15 +102,25 @@ export function Progress({
   value,
   className,
   barClassName,
+  label = "Progress",
 }: {
   /** 0..1 */
   value: number;
   className?: string;
   barClassName?: string;
+  label?: string;
 }): JSX.Element {
   const pct = Math.round(Math.min(1, Math.max(0, value)) * 100);
   return (
-    <div className={cn("h-1.5 w-full overflow-hidden rounded-full bg-muted", className)}>
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={pct}
+      aria-valuetext={`${pct}%`}
+      className={cn("h-1.5 w-full overflow-hidden rounded-full bg-muted", className)}
+    >
       <div
         className={cn("h-full rounded-full bg-primary transition-all", barClassName)}
         style={{ width: `${pct}%` }}
@@ -148,7 +155,11 @@ export function Callout({
     primary: "border-primary/25 bg-primary/10 text-foreground",
   };
   return (
-    <div className={cn("flex items-start gap-3 rounded-xl border px-4 py-3 text-sm", tones[tone], className)}>
+    <div
+      role={tone === "destructive" ? "alert" : "status"}
+      aria-live={tone === "destructive" ? "assertive" : "polite"}
+      className={cn("flex items-start gap-3 rounded-xl border px-4 py-3 text-sm", tones[tone], className)}
+    >
       {Icon && <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
       <div className="min-w-0">{children}</div>
     </div>
@@ -175,7 +186,7 @@ export function Ring({
   const clamped = Math.min(1, Math.max(0, progress));
   return (
     <div className={cn("relative inline-grid place-items-center", className)} style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90">
+      <svg width={size} height={size} className="block shrink-0 -rotate-90" aria-hidden="true">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-muted" />
         <circle
           cx={size / 2}

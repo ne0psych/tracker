@@ -1,7 +1,7 @@
 /**
  * Practice platform stat fetchers — server-side (no CORS limits), public
  * profile data only. Nothing is stored server-side; the client keeps the
- * snapshots in its own IndexedDB and syncs them E2EE.
+ * snapshots in its own IndexedDB and includes them in encrypted account sync.
  *
  *   POST /v1/practice/leetcode   { handle }            → public GraphQL (no auth)
  *   POST /v1/practice/hackerrank { handle }            → unofficial scorecards (best effort)
@@ -15,16 +15,14 @@
 
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "./env.js";
+import { consumeRateLimit } from "./rate-limit.js";
+import { readJsonObject } from "./request.js";
 
 export const practiceApi = new Hono<AppEnv>();
 
 async function rateLimited(c: Context<AppEnv>, bucket: string, limit: number): Promise<boolean> {
   const ip = c.req.header("CF-Connecting-IP") ?? "unknown";
-  const key = `srl:practice:${bucket}:${ip}:${Math.floor(Date.now() / 3_600_000)}`;
-  const current = Number((await c.env.RATE_LIMIT.get(key)) ?? "0");
-  if (current >= limit) return true;
-  await c.env.RATE_LIMIT.put(key, String(current + 1), { expirationTtl: 3600 });
-  return false;
+  return consumeRateLimit(c.env.DB, `practice:${bucket}:${ip}`, limit);
 }
 
 async function fetchJson(url: string, init?: RequestInit, timeoutMs = 12_000): Promise<unknown> {
@@ -40,8 +38,10 @@ async function fetchJson(url: string, init?: RequestInit, timeoutMs = 12_000): P
 /* LeetCode — public GraphQL for public profiles */
 practiceApi.post("/leetcode", async (c) => {
   if (await rateLimited(c, "leetcode", 20)) return c.json({ error: "rate_limited" }, 429);
-  const { handle } = await c.req.json<{ handle?: string }>();
-  if (!handle) return c.json({ error: "missing_handle" }, 400);
+  const body = await readJsonObject<{ handle?: unknown }>(c.req.raw);
+  const handle = typeof body?.handle === "string" ? body.handle.trim() : "";
+  if (!body) return c.json({ error: "bad_request" }, 400);
+  if (!handle || handle.length > 128) return c.json({ error: "invalid_handle" }, 400);
   try {
     const query = `query userPublicProfile($username: String!) {
       matchedUser(username: $username) {
@@ -90,8 +90,10 @@ practiceApi.post("/leetcode", async (c) => {
 /* TryHackMe — public profile endpoints (unofficial, best effort) */
 practiceApi.post("/tryhackme", async (c) => {
   if (await rateLimited(c, "tryhackme", 20)) return c.json({ error: "rate_limited" }, 429);
-  const { handle } = await c.req.json<{ handle?: string }>();
-  if (!handle) return c.json({ error: "missing_handle" }, 400);
+  const body = await readJsonObject<{ handle?: unknown }>(c.req.raw);
+  const handle = typeof body?.handle === "string" ? body.handle.trim() : "";
+  if (!body) return c.json({ error: "bad_request" }, 400);
+  if (!handle || handle.length > 128) return c.json({ error: "invalid_handle" }, 400);
   const attempts = [
     `https://tryhackme.com/api/user/${encodeURIComponent(handle)}/stats`,
     `https://tryhackme.com/api/user/${encodeURIComponent(handle)}`,
@@ -110,8 +112,10 @@ practiceApi.post("/tryhackme", async (c) => {
 /* HackerRank — unofficial scorecards (best effort) */
 practiceApi.post("/hackerrank", async (c) => {
   if (await rateLimited(c, "hackerrank", 20)) return c.json({ error: "rate_limited" }, 429);
-  const { handle } = await c.req.json<{ handle?: string }>();
-  if (!handle) return c.json({ error: "missing_handle" }, 400);
+  const body = await readJsonObject<{ handle?: unknown }>(c.req.raw);
+  const handle = typeof body?.handle === "string" ? body.handle.trim() : "";
+  if (!body) return c.json({ error: "bad_request" }, 400);
+  if (!handle || handle.length > 128) return c.json({ error: "invalid_handle" }, 400);
   try {
     const data = await fetchJson(`https://www.hackerrank.com/rest/hackers/${encodeURIComponent(handle)}/scorecards`, {
       headers: { Accept: "application/json" },
@@ -135,8 +139,13 @@ practiceApi.post("/hackerrank", async (c) => {
 practiceApi.post("/hackthebox", async (c) => {
   if (c.get("role") !== "owner") return c.json({ error: "owner_only" }, 403);
   if (await rateLimited(c, "hackthebox", 20)) return c.json({ error: "rate_limited" }, 429);
-  const { userId, token } = await c.req.json<{ userId?: string; token?: string }>();
-  if (!userId || !token) return c.json({ error: "missing_credentials" }, 400);
+  const body = await readJsonObject<{ userId?: unknown; token?: unknown }>(c.req.raw);
+  const userId = typeof body?.userId === "string" ? body.userId.trim() : "";
+  const token = typeof body?.token === "string" ? body.token.trim() : "";
+  if (!body) return c.json({ error: "bad_request" }, 400);
+  if (!/^\d{1,12}$/.test(userId) || !token || token.length > 4096 || /[\r\n]/.test(token)) {
+    return c.json({ error: "invalid_credentials" }, 400);
+  }
   try {
     const data = await fetchJson(`https://www.hackthebox.com/api/v4/profile/${encodeURIComponent(userId)}`, {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "User-Agent": "ne0-tracker-pwa" },

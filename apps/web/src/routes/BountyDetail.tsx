@@ -13,6 +13,7 @@ import { Field, Input } from "../ui/input.js";
 import { Sheet } from "../ui/sheet.js";
 import { Callout } from "../ui/misc.js";
 import { cn } from "../lib/utils.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 const STATUSES = [
@@ -40,8 +41,9 @@ export default function BountyDetail(): JSX.Element {
   }, [reportId]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   if (!report) {
     return (
@@ -164,16 +166,16 @@ export default function BountyDetail(): JSX.Element {
           <>
             <Field label="Title"><Input value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} /></Field>
             <Field label="Report URL"><Input value={editing.url ?? ""} onChange={(e) => setEditing({ ...editing, url: e.target.value || undefined })} /></Field>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Bounty"><Input type="number" value={editing.bountyAmount !== undefined ? String(editing.bountyAmount) : ""} onChange={(e) => setEditing({ ...editing, bountyAmount: e.target.value ? Number(e.target.value) : undefined })} /></Field>
               <Field label="Currency"><Input value={editing.currency ?? ""} onChange={(e) => setEditing({ ...editing, currency: e.target.value || undefined })} /></Field>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Program"><Input value={editing.program ?? ""} onChange={(e) => setEditing({ ...editing, program: e.target.value || undefined })} /></Field>
               <Field label="Asset"><Input value={editing.asset ?? ""} onChange={(e) => setEditing({ ...editing, asset: e.target.value || undefined })} /></Field>
             </div>
             <Field label="CVE ID (or empty)"><Input value={editing.cveId ?? ""} onChange={(e) => setEditing({ ...editing, cveId: e.target.value || undefined })} /></Field>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="GHSA ID"><Input value={editing.ghsaId ?? ""} onChange={(e) => setEditing({ ...editing, ghsaId: e.target.value || undefined })} /></Field>
               <Field label="GHSA status">
                 <select
@@ -189,7 +191,7 @@ export default function BountyDetail(): JSX.Element {
               </Field>
             </div>
             <Field label="Tags (comma-separated)"><Input value={editing.tagsCsv ?? ""} onChange={(e) => setEditing({ ...editing, tagsCsv: e.target.value || undefined })} /></Field>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Reported"><Input type="date" value={editing.reportedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, reportedAt: e.target.value || undefined })} /></Field>
               <Field label="Triaged"><Input type="date" value={editing.triagedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, triagedAt: e.target.value || undefined })} /></Field>
               <Field label="Resolved"><Input type="date" value={editing.resolvedAt?.slice(0, 10) ?? ""} onChange={(e) => setEditing({ ...editing, resolvedAt: e.target.value || undefined })} /></Field>
@@ -214,7 +216,7 @@ function Stat({ label, value }: { label: string; value: string }): JSX.Element {
   return (
     <div className="rounded-xl border border-border bg-card p-3">
       <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="mt-0.5 truncate font-mono text-sm font-semibold">{value}</p>
+      <p className="mt-0.5 break-words font-mono text-sm font-semibold">{value}</p>
     </div>
   );
 }

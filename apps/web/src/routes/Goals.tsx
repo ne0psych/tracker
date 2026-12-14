@@ -11,6 +11,7 @@ import { Card, CardContent } from "../ui/card.js";
 import { Field, Input, Textarea } from "../ui/input.js";
 import { Segmented } from "../ui/tabs.js";
 import { Sheet } from "../ui/sheet.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 const GROUPS: { key: GoalGroup; label: string }[] = [
   { key: "career", label: "CAREER" },
@@ -44,8 +45,9 @@ export default function Goals(): JSX.Element {
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   const byGroup = (g: GoalGroup) => goals.filter((x) => x.groupKey === g && x.status !== "archived");
   const krProgress = (goal: Goal): number | null => {
@@ -91,18 +93,20 @@ export default function Goals(): JSX.Element {
                 return (
                   <Card key={goal.id}>
                     <CardContent className="p-4">
-                      <div className="flex items-center gap-4">
+                      <div className="flex min-w-0 items-center gap-3 sm:gap-4">
                         {frac !== null ? (
-                          <Ring size={44} stroke={5} progress={frac} />
+                          <Ring size={44} stroke={5} progress={frac} className="shrink-0">
+                            <span className="font-mono text-[9px] font-semibold tabular-nums">{Math.round(frac * 100)}%</span>
+                          </Ring>
                         ) : (
-                          <span className="grid size-11 place-items-center rounded-lg bg-muted text-muted-foreground">—</span>
+                          <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">—</span>
                         )}
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <h3 className="truncate font-semibold">{goal.title}</h3>
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                            <h3 className="min-w-0 flex-1 break-words font-semibold leading-5">{goal.title}</h3>
                             <Badge variant="outline">{goal.status}</Badge>
                           </div>
-                          <p className="text-xs text-muted-foreground">
+                          <p className="break-words text-xs leading-4 text-muted-foreground">
                             {goal.progressMode === "keyResults" ? `${mine.length} key results` : "manual progress"}
                             {goal.targetDate ? ` · by ${goal.targetDate}` : ""}
                           </p>
@@ -110,6 +114,7 @@ export default function Goals(): JSX.Element {
                         <Button
                           variant="ghost"
                           size="icon"
+                          className="shrink-0"
                           aria-label={`Edit ${goal.title}`}
                           onClick={() => setDraft({
                             id: goal.id, title: goal.title, description: goal.description, groupKey: goal.groupKey,
@@ -146,7 +151,7 @@ export default function Goals(): JSX.Element {
                         <div className="mt-3 space-y-1.5">
                           {mine.map((k) => (
                             <div key={k.id} className="flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2">
-                              <span className="truncate text-sm">{k.title}</span>
+                              <span className="break-words text-sm leading-5">{k.title}</span>
                               <div className="flex shrink-0 items-center gap-2">
                                 <Button variant="outline" size="icon" className="size-6" aria-label={`Decrease ${k.title}`}
                                   onClick={async () => { await db.keyResults.update(k.id, { currentValue: Math.max(0, k.currentValue - 1), done: k.currentValue - 1 >= k.targetValue }); refresh(); }}>
@@ -163,7 +168,7 @@ export default function Goals(): JSX.Element {
                         </div>
                       )}
 
-                      <div className="mt-3 flex gap-2">
+                      <div className="mt-3 flex flex-wrap gap-2">
                         <Button variant="secondary" size="sm" onClick={() => setKrGoal(goal)}>Key results</Button>
                         <Button
                           variant="ghost"

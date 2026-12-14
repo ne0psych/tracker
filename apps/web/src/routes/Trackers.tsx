@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ChevronRight, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { db, uuid, type Tracker, type TrackerEntry } from "../db/db.js";
+import { TRACKER_TEMPLATES } from "../data/tracker-templates.js";
+import { TemplateTrackerDetail } from "../components/trackers/template-detail.js";
 import { Page, PageHeader, EmptyState } from "../ui/misc.js";
 import { Button } from "../ui/button.js";
 import { Card, CardContent } from "../ui/card.js";
@@ -12,6 +14,8 @@ import { Segmented } from "../ui/tabs.js";
 import { Sheet } from "../ui/sheet.js";
 import { Callout } from "../ui/misc.js";
 import { cn } from "../lib/utils.js";
+import { getSyncState, subscribeSync } from "../data/sync.js";
+import { localDateKey } from "@ne0/domain";
 
 type TrackerType = Tracker["type"];
 const TYPES: { value: TrackerType; label: string }[] = [
@@ -35,24 +39,77 @@ export default function Trackers(): JSX.Element {
   const navigate = useNavigate();
   const [trackers, setTrackers] = useState<Tracker[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [settingUp, setSettingUp] = useState(false);
 
   const refresh = useCallback(async () => {
-    setTrackers(await db.trackers.orderBy("createdAt").toArray());
+    try {
+      const records = (await db.trackers.orderBy("createdAt").toArray()).filter((tracker) => !tracker.deletedAt);
+      setTrackers(records);
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Could not load trackers.");
+      throw error;
+    }
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
+  }, [refresh]);
+  useEffect(() => {
+    let wasSyncing = getSyncState().status === "syncing";
+    return subscribeSync((state) => {
+      if (state.status === "syncing") wasSyncing = true;
+      else if (state.status === "idle" && wasSyncing) {
+        wasSyncing = false;
+        refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
+      }
+    });
   }, [refresh]);
 
   async function save() {
     if (!draft || !draft.name.trim()) return;
-    if (draft.id) {
-      await db.trackers.update(draft.id, { name: draft.name.trim(), type: draft.type, unit: draft.unit, direction: draft.direction });
-    } else {
-      await db.trackers.add({ id: uuid(), name: draft.name.trim(), type: draft.type, unit: draft.unit, direction: draft.direction, createdAt: Date.now() });
+    setSaving(true);
+    setActionError(null);
+    try {
+      const now = Date.now();
+      if (draft.id) {
+        await db.trackers.update(draft.id, { name: draft.name.trim(), type: draft.type, unit: draft.unit, direction: draft.direction, updatedAt: now });
+      } else {
+        await db.trackers.add({ id: uuid(), name: draft.name.trim(), type: draft.type, unit: draft.unit, direction: draft.direction, createdAt: now, updatedAt: now });
+      }
+      await refresh();
+      setDraft(null);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not save this tracker.");
+    } finally {
+      setSaving(false);
     }
-    setDraft(null);
-    refresh();
+  }
+
+  async function setupPlanTrackers() {
+    setSettingUp(true);
+    setActionError(null);
+    try {
+      const now = Date.now();
+      await db.transaction("rw", db.trackers, async () => {
+        for (const template of TRACKER_TEMPLATES) {
+          if (await db.trackers.get(template.id)) continue;
+          await db.trackers.add({
+            id: template.id, name: template.name, type: template.type, unit: template.unit,
+            direction: template.direction, target: template.target, templateKey: template.templateKey,
+            configJson: JSON.stringify(template.config), createdAt: now, updatedAt: now,
+          });
+        }
+      });
+      await refresh();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not set up the plan trackers.");
+    } finally {
+      setSettingUp(false);
+    }
   }
 
   return (
@@ -60,23 +117,31 @@ export default function Trackers(): JSX.Element {
       <PageHeader
         title="Trackers"
         description="Numbers, durations, ratings — over time."
-        actions={<Button onClick={() => setDraft({ name: "", type: "number", unit: "", direction: "up" })}><Plus /> New tracker</Button>}
+        actions={<div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={settingUp} onClick={setupPlanTrackers}>{settingUp ? "Setting up…" : "Set up plan trackers"}</Button><Button onClick={() => setDraft({ name: "", type: "number", unit: "", direction: "up" })}><Plus /> New tracker</Button></div>}
       />
 
+      {loadError && <Callout tone="destructive">Trackers could not be loaded: {loadError}</Callout>}
+      {actionError && <Callout tone="destructive">{actionError}</Callout>}
+
       {trackers.length === 0 ? (
-        <EmptyState icon={Plus} title="No trackers yet" description="Track anything measurable — pages read, km run, mood ratings." />
+        <div className="space-y-3"><EmptyState icon={Plus} title="No trackers yet" description="Set up the PortSwigger labs, gym, Browser Internals, and hunt trackers for your plan." /><Button className="w-full" disabled={settingUp} onClick={setupPlanTrackers}>{settingUp ? "Setting up…" : "Set up plan trackers"}</Button></div>
       ) : (
         <Card>
           <CardContent className="p-2">
             <div className="divide-y divide-border">
               {trackers.map((t) => (
-                <button key={t.id} type="button" className="flex w-full items-center gap-3 px-2 py-3 text-left transition-colors hover:bg-accent/50" onClick={() => navigate(`/trackers/${t.id}`)}>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{t.name}</p>
-                    <p className="font-mono text-xs text-muted-foreground">{t.type}{t.unit ? ` · ${t.unit}` : ""} · {t.direction}</p>
-                  </div>
-                  <ChevronRight className="size-4 text-muted-foreground" />
-                </button>
+                <div key={t.id} className="flex items-center gap-1">
+                  <button type="button" className="flex min-w-0 flex-1 items-center gap-3 px-2 py-3 text-left transition-colors hover:bg-accent/50" onClick={() => navigate(`/trackers/${t.id}`)}>
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-sm font-medium leading-5">{t.name}</p>
+                      <p className="font-mono text-xs text-muted-foreground">{t.type}{t.unit ? ` · ${t.unit}` : ""} · {t.direction}</p>
+                    </div>
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                  </button>
+                  <Button variant="ghost" size="icon" aria-label={`Edit ${t.name}`} onClick={() => setDraft({ id: t.id, name: t.name, type: t.type, unit: t.unit, direction: t.direction })}>
+                    <Pencil />
+                  </Button>
+                </div>
               ))}
             </div>
           </CardContent>
@@ -96,7 +161,8 @@ export default function Trackers(): JSX.Element {
             <Field label="Direction">
               <Segmented options={["up", "down", "none"]} value={draft.direction} onChange={(v) => setDraft({ ...draft, direction: v as Tracker["direction"] })} />
             </Field>
-            <Button className="w-full" disabled={!draft.name.trim()} onClick={save}>Save tracker</Button>
+            {actionError && <Callout tone="destructive">{actionError}</Callout>}
+            <Button className="w-full" disabled={saving || !draft.name.trim()} onClick={save}>{saving ? "Saving…" : "Save tracker"}</Button>
           </>
         )}
       </Sheet>
@@ -108,20 +174,57 @@ export function TrackerDetail(): JSX.Element {
   const { trackerId } = useParams();
   const navigate = useNavigate();
   const [tracker, setTracker] = useState<Tracker | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [entries, setEntries] = useState<TrackerEntry[]>([]);
   const [value, setValue] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [savingEntry, setSavingEntry] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!trackerId) return;
-    setTracker((await db.trackers.get(trackerId)) ?? null);
-    setEntries((await db.trackerEntries.where("trackerId").equals(trackerId).toArray()).sort((a, b) => b.date.localeCompare(a.date)));
+    try {
+      const found = await db.trackers.get(trackerId);
+      const records = (await db.trackerEntries.where("trackerId").equals(trackerId).toArray())
+        .filter((entry) => !entry.deletedAt)
+        .sort((a, b) => b.date.localeCompare(a.date));
+      setTracker(found && !found.deletedAt ? found : null);
+      setEntries(records);
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Could not load this tracker.");
+      throw error;
+    } finally {
+      setLoading(false);
+    }
   }, [trackerId]);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event("ne0:app-error")));
+  }, [refresh]);
+  useEffect(() => {
+    let wasSyncing = getSyncState().status === "syncing";
+    return subscribeSync((state) => {
+      if (state.status === "syncing") wasSyncing = true;
+      else if (state.status === "idle" && wasSyncing) {
+        wasSyncing = false;
+        setLoading(true);
+        refresh().catch(() => window.dispatchEvent(new Event("ne0:app-error")));
+      }
+    });
   }, [refresh]);
 
+  if (loading) return <Page><p className="py-10 text-center text-sm text-muted-foreground">Loading tracker…</p></Page>;
+  if (loadError) {
+    return (
+      <Page>
+        <Callout tone="destructive">Tracker data could not be loaded: {loadError}</Callout>
+        <Button className="mt-4" variant="secondary" onClick={() => { setLoading(true); refresh().catch(() => window.dispatchEvent(new Event("ne0:app-error"))); }}>Retry</Button>
+      </Page>
+    );
+  }
   if (!tracker) {
     return (
       <Page>
@@ -130,26 +233,40 @@ export function TrackerDetail(): JSX.Element {
     );
   }
 
+  if (tracker.templateKey) {
+    return <TemplateTrackerDetail tracker={tracker} entries={entries} onSave={async (entry) => { await db.trackerEntries.put(entry); await refresh(); }} />;
+  }
+
   const numeric = entries.map((e) => Number(e.value)).filter((n) => !Number.isNaN(n));
   const sum = numeric.reduce((a, b) => a + b, 0);
   const avg = numeric.length > 0 ? sum / numeric.length : 0;
   const max = Math.max(...numeric, 1);
 
   async function addEntry() {
-    if (!trackerId || !value.trim()) return;
-    await db.trackerEntries.add({ id: uuid(), trackerId, date: new Date().toISOString().slice(0, 10), value: value.trim(), createdAt: Date.now() });
-    setValue("");
-    refresh();
+    if (!trackerId || !value.trim() || savingEntry) return;
+    setSavingEntry(true);
+    setActionError(null);
+    try {
+      const now = Date.now();
+      await db.trackerEntries.add({ id: uuid(), trackerId, date: localDateKey(new Date()), value: value.trim(), createdAt: now, updatedAt: now });
+      setValue("");
+      await refresh();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not save this tracker entry.");
+    } finally {
+      setSavingEntry(false);
+    }
   }
 
   return (
     <Page>
       <button type="button" onClick={() => navigate("/trackers")} className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground">
-        ← Trackers
+        <ArrowLeft className="size-4" aria-hidden="true" /> Trackers
       </button>
       <PageHeader title={tracker.name} description={`${tracker.type}${tracker.unit ? ` · ${tracker.unit}` : ""}`} />
+      {actionError && <Callout tone="destructive">{actionError}</Callout>}
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid min-w-0 grid-cols-1 gap-2 min-[360px]:grid-cols-3 sm:gap-3">
         <Stat label="COUNT" value={String(entries.length)} />
         <Stat label="TOTAL" value={numeric.length > 0 ? `${sum}` : "—"} />
         <Stat label="AVG" value={numeric.length > 0 ? avg.toFixed(1) : "—"} />
@@ -177,7 +294,7 @@ export function TrackerDetail(): JSX.Element {
             onKeyDown={(e) => e.key === "Enter" && addEntry()}
             aria-label="New entry"
           />
-          <Button size="icon" onClick={addEntry} aria-label="Add entry"><Plus /></Button>
+          <Button size="icon" disabled={savingEntry || !value.trim()} onClick={addEntry} aria-label={savingEntry ? "Saving entry" : "Add entry"}><Plus /></Button>
         </CardContent>
       </Card>
 
@@ -189,10 +306,14 @@ export function TrackerDetail(): JSX.Element {
             {entries.map((e) => (
               <div key={e.id} className="flex items-center gap-3 px-2 py-2.5">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{e.value}</p>
+                  <p className="break-words text-sm font-medium leading-5">{e.value}</p>
                   <p className="font-mono text-xs text-muted-foreground">{e.date}</p>
                 </div>
-                <Button variant="ghost" size="icon" aria-label="Delete entry" onClick={async () => { await db.trackerEntries.delete(e.id); refresh(); }}>
+                <Button variant="ghost" size="icon" aria-label="Delete entry" onClick={async () => {
+                  setActionError(null);
+                  try { const now = Date.now(); await db.trackerEntries.update(e.id, { deletedAt: now, updatedAt: now }); await refresh(); }
+                  catch (error) { setActionError(error instanceof Error ? error.message : "Could not delete this entry."); }
+                }}>
                   <Trash2 />
                 </Button>
               </div>
@@ -204,9 +325,24 @@ export function TrackerDetail(): JSX.Element {
       <Button variant="destructive" className="mt-4 w-full" onClick={() => setConfirmDelete(true)}>Delete tracker</Button>
 
       <Sheet open={confirmDelete} title="Delete tracker?" onClose={() => setConfirmDelete(false)}>
-        <Callout tone="destructive">“{tracker.name}” and all its entries will be removed. This cannot be undone.</Callout>
-        <Button variant="destructive" className="w-full" onClick={async () => { await db.trackers.delete(tracker.id); navigate("/trackers"); }}>Delete tracker</Button>
-        <Button variant="secondary" className="w-full" onClick={() => setConfirmDelete(false)}>Cancel</Button>
+        <Callout tone="destructive">“{tracker.name}” and all its entries will be removed from your active trackers.</Callout>
+        {actionError && <Callout tone="destructive">{actionError}</Callout>}
+        <Button variant="destructive" className="w-full" disabled={deleting} onClick={async () => {
+          setDeleting(true);
+          setActionError(null);
+          try {
+            const now = Date.now();
+            await db.transaction("rw", [db.trackers, db.trackerEntries], async () => {
+              await db.trackers.update(tracker.id, { deletedAt: now, updatedAt: now });
+              await db.trackerEntries.where("trackerId").equals(tracker.id).modify({ deletedAt: now, updatedAt: now });
+            });
+            navigate("/trackers");
+          } catch (error) {
+            setActionError(error instanceof Error ? error.message : "Could not delete this tracker.");
+            setDeleting(false);
+          }
+        }}>{deleting ? "Deleting…" : "Delete tracker"}</Button>
+        <Button variant="secondary" className="w-full" disabled={deleting} onClick={() => setConfirmDelete(false)}>Cancel</Button>
       </Sheet>
     </Page>
   );
@@ -214,9 +350,9 @@ export function TrackerDetail(): JSX.Element {
 
 function Stat({ label, value }: { label: string; value: string }): JSX.Element {
   return (
-    <div className="rounded-xl border border-border bg-card p-3 text-center">
+    <div className="min-w-0 rounded-xl border border-border bg-card p-2 text-center sm:p-3">
       <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="mt-1 font-mono text-lg font-bold tabular-nums">{value}</p>
+      <p className="mt-1 break-words font-mono text-base font-bold tabular-nums sm:text-lg">{value}</p>
     </div>
   );
 }

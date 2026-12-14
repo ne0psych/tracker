@@ -1,4 +1,5 @@
 import type { JSX } from "react";
+import { ChevronRight, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/utils.js";
 
 export function Switch({
@@ -20,18 +21,18 @@ export function Switch({
       aria-label={ariaLabel}
       disabled={disabled}
       className={cn(
-        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors",
+        "relative inline-flex size-11 shrink-0 items-center justify-center rounded-lg border border-transparent transition-colors",
         "focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
-        checked ? "bg-primary" : "bg-input",
+        "hover:bg-accent/50",
       )}
       onClick={() => onCheckedChange(!checked)}
     >
       <span
         className={cn(
-          "pointer-events-none block h-4 w-4 rounded-full bg-white shadow transition-transform",
-          checked ? "translate-x-[18px]" : "translate-x-0.5",
+          "pointer-events-none relative block h-[22px] w-9 rounded-full transition-colors",
+          checked ? "bg-primary" : "bg-input",
         )}
-      />
+      ><span className={cn("absolute top-[3px] size-4 rounded-full bg-white shadow transition-transform", checked ? "translate-x-[18px]" : "translate-x-[3px]")} /></span>
     </button>
   );
 }
@@ -42,19 +43,25 @@ export function SettingRow({
   description,
   children,
   onClick,
+  icon: Icon,
 }: {
   title: string;
   description?: string;
   children?: React.ReactNode;
   onClick?: () => void;
+  icon?: LucideIcon;
 }): JSX.Element {
   const body = (
     <>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium">{title}</p>
-        {description && <p className="text-sm text-muted-foreground">{description}</p>}
+      <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
+        {Icon && <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground sm:mt-0" aria-hidden="true" />}
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium">{title}</p>
+          {description && <p className="text-sm text-muted-foreground">{description}</p>}
+        </div>
       </div>
       {children}
+      {onClick && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
     </>
   );
   if (onClick) {
@@ -62,11 +69,11 @@ export function SettingRow({
       <button
         type="button"
         onClick={onClick}
-        className="flex w-full items-center justify-between gap-4 rounded-lg px-3 py-3 text-left hover:bg-accent/50"
+        className="flex min-h-14 w-full items-start justify-between gap-3 rounded-lg px-3 py-2 text-left hover:bg-accent/50 sm:items-center sm:gap-4 sm:py-3"
       >
         {body}
       </button>
     );
   }
-  return <div className="flex items-center justify-between gap-4 px-3 py-3">{body}</div>;
+  return <div className="flex min-h-14 items-start justify-between gap-3 px-3 py-2 sm:items-center sm:gap-4 sm:py-3">{body}</div>;
 }

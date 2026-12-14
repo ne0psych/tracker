@@ -16,10 +16,12 @@ export interface BackupDto {
   exportedAt: string;
   plans: unknown[];
   planBlocks: unknown[];
+  planBlockLogs?: unknown[];
   planLabs: unknown[];
   planMilestones: unknown[];
   planTopics: unknown[];
   planPhases: unknown[];
+  planTracks: unknown[];
   planRuns: unknown[];
   goals: unknown[];
   keyResults: unknown[];
@@ -42,6 +44,7 @@ export interface BackupDto {
   practiceProfiles?: unknown[];
   practiceLogs?: unknown[];
   readingList?: unknown[];
+  bountyReports?: unknown[];
 }
 
 export async function exportBackup(): Promise<BackupDto> {
@@ -50,10 +53,12 @@ export async function exportBackup(): Promise<BackupDto> {
     exportedAt: new Date().toISOString(),
     plans: await db.plans.toArray(),
     planBlocks: await db.planBlocks.toArray(),
+    planBlockLogs: await db.planBlockLogs.toArray(),
     planLabs: await db.planLabs.toArray(),
     planMilestones: await db.planMilestones.toArray(),
     planTopics: await db.planTopics.toArray(),
     planPhases: await db.planPhases.toArray(),
+    planTracks: await db.planTracks.toArray(),
     planRuns: await db.planRuns.toArray(),
     goals: await db.goals.toArray(),
     keyResults: await db.keyResults.toArray(),
@@ -76,10 +81,41 @@ export async function exportBackup(): Promise<BackupDto> {
     practiceProfiles: await db.practiceProfiles.toArray(),
     practiceLogs: await db.practiceLogs.toArray(),
     readingList: await db.readingList.toArray(),
+    bountyReports: await db.bountyReports.toArray(),
   } as BackupDto;
 }
 
 export interface EncryptedBackup {
+  ne0enc: 2;
+  kdf: { algo: "argon2id"; m: number; t: number; p: number };
+  saltB64: string;
+  wrappedDek: { iv: string; ct: string };
+  iv: string;
+  ct: string;
+}
+
+const BACKUP_ARRAYS = [
+  "plans", "planBlocks", "planLabs", "planMilestones", "planTopics", "planPhases", "planTracks", "planRuns",
+  "goals", "keyResults", "habits", "habitLogs", "tasks", "journalEntries", "notes", "trackers", "trackerEntries",
+  "pages", "pageWidgets", "parkedIdeas", "reminders", "focusSessions", "streakDays", "streakSettings", "reviews", "settings",
+  "planBlockLogs", "practiceProfiles", "practiceLogs", "readingList", "bountyReports",
+] as const;
+
+export function validateBackupDto(value: unknown): asserts value is BackupDto {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid backup: expected a JSON object.");
+  const dto = value as Record<string, unknown>;
+  if (dto.schemaVersion !== BACKUP_SCHEMA_VERSION) throw new Error(`Unsupported backup version: ${String(dto.schemaVersion)}.`);
+  for (const key of BACKUP_ARRAYS) {
+    const rows = dto[key];
+    if (rows === undefined && ["planBlockLogs", "practiceProfiles", "practiceLogs", "readingList", "bountyReports"].includes(key)) continue;
+    if (!Array.isArray(rows)) throw new Error(`Invalid backup: ${key} must be an array.`);
+    if (rows.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
+      throw new Error(`Invalid backup: ${key} contains a non-record value.`);
+    }
+  }
+}
+
+interface LegacyEncryptedBackup {
   ne0enc: 1;
   kdf: { algo: "argon2id"; m: number; t: number; p: number };
   saltB64: string;
@@ -93,9 +129,10 @@ export async function exportEncryptedBackup(passphrase: string): Promise<Encrypt
   const plaintext = new TextEncoder().encode(JSON.stringify(dto));
   const sealed = await sealBytes(dek, plaintext, "ne0-backup");
   return {
-    ne0enc: 1,
+    ne0enc: 2,
     kdf: blob.kdf,
     saltB64: blob.saltB64,
+    wrappedDek: blob.wrapped,
     iv: sealed.iv,
     ct: sealed.ct,
   };
@@ -103,24 +140,30 @@ export async function exportEncryptedBackup(passphrase: string): Promise<Encrypt
 
 export function isEncryptedBackup(text: string): boolean {
   try {
-    return (JSON.parse(text) as Partial<EncryptedBackup>).ne0enc === 1;
+    const version = (JSON.parse(text) as { ne0enc?: unknown }).ne0enc;
+    return version === 1 || version === 2;
   } catch {
     return false;
   }
 }
 
 export async function decryptBackup(
-  enc: EncryptedBackup,
+  enc: EncryptedBackup | LegacyEncryptedBackup,
   passphrase: string,
 ): Promise<BackupDto> {
-  const dek = await unlockVaultBlob({ v: 1, kdf: enc.kdf, saltB64: enc.saltB64, wrapped: { iv: enc.iv, ct: enc.ct } }, passphrase);
+  if (enc.ne0enc !== 2 || !("wrappedDek" in enc)) {
+    throw new Error("This backup uses an older export format that did not save the unlock key, so it cannot be decrypted.");
+  }
+  const dek = await unlockVaultBlob({ v: 1, kdf: enc.kdf, saltB64: enc.saltB64, wrapped: enc.wrappedDek }, passphrase);
   const bytes = await openBytes(dek, { iv: enc.iv, ct: enc.ct }, "ne0-backup");
-  return JSON.parse(new TextDecoder().decode(bytes)) as BackupDto;
+  const dto: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  validateBackupDto(dto);
+  return dto;
 }
 
 export interface ImportCounts {
-  plans: number; goals: number; tasks: number; habits: number; blocks: number; journal: number;
-  notes: number; trackers: number; milestones: number; reviews: number;
+  plans: number; goals: number; tasks: number; habits: number; blocks: number; journal: number; findings: number;
+  notes: number; trackers: number; milestones: number; tracks: number; reviews: number;
 }
 
 export function countBackup(dto: Partial<BackupDto>): ImportCounts {
@@ -134,19 +177,24 @@ export function countBackup(dto: Partial<BackupDto>): ImportCounts {
     notes: dto.notes?.length ?? 0,
     trackers: dto.trackers?.length ?? 0,
     milestones: dto.planMilestones?.length ?? 0,
+    tracks: dto.planTracks?.length ?? 0,
     reviews: dto.reviews?.length ?? 0,
+    findings: dto.bountyReports?.length ?? 0,
   };
 }
 
 /** Merge = add-only: records with the same ids are skipped (S23 semantics). */
 export async function mergeBackup(dto: BackupDto): Promise<void> {
+  validateBackupDto(dto);
   const tables: { table: Table; rows: Record<string, unknown>[] }[] = [
     { table: db.plans, rows: (dto.plans ?? []) as Record<string, unknown>[] },
     { table: db.planBlocks, rows: (dto.planBlocks ?? []) as Record<string, unknown>[] },
+    { table: db.planBlockLogs, rows: (dto.planBlockLogs ?? []) as Record<string, unknown>[] },
     { table: db.planLabs, rows: (dto.planLabs ?? []) as Record<string, unknown>[] },
     { table: db.planMilestones, rows: (dto.planMilestones ?? []) as Record<string, unknown>[] },
     { table: db.planTopics, rows: (dto.planTopics ?? []) as Record<string, unknown>[] },
     { table: db.planPhases, rows: (dto.planPhases ?? []) as Record<string, unknown>[] },
+    { table: db.planTracks, rows: (dto.planTracks ?? []) as Record<string, unknown>[] },
     { table: db.planRuns, rows: (dto.planRuns ?? []) as Record<string, unknown>[] },
     { table: db.goals, rows: (dto.goals ?? []) as Record<string, unknown>[] },
     { table: db.keyResults, rows: (dto.keyResults ?? []) as Record<string, unknown>[] },
@@ -169,10 +217,31 @@ export async function mergeBackup(dto: BackupDto): Promise<void> {
     { table: db.practiceProfiles, rows: (dto.practiceProfiles ?? []) as Record<string, unknown>[] },
     { table: db.practiceLogs, rows: (dto.practiceLogs ?? []) as Record<string, unknown>[] },
     { table: db.readingList, rows: (dto.readingList ?? []) as Record<string, unknown>[] },
+    { table: db.bountyReports, rows: (dto.bountyReports ?? []) as Record<string, unknown>[] },
   ];
+  const { tokenize } = await import("./fts.js");
   await db.transaction("rw", db.tables, async () => {
     for (const { table, rows } of tables) {
+      if (table === db.notes) {
+        // rowid is local and auto-incremented; UUID is the portable note key.
+        const existing = new Set((await db.notes.toArray()).map((note) => note.uuid));
+        const additions = rows.filter((row) => {
+          if (typeof row.uuid !== "string" || !row.uuid) throw new Error("A backup note is missing its stable ID.");
+          if (existing.has(row.uuid)) return false;
+          existing.add(row.uuid);
+          return true;
+        }).map(({ rowid: _rowid, ...note }) => note);
+        if (additions.length) await db.notes.bulkAdd(additions as never[]);
+        for (const note of additions) {
+          const tokens = tokenize(`${String(note.title ?? "")} ${String(note.body ?? "")}`);
+          if (tokens.length) await db.noteFts.bulkAdd(tokens.map((token) => ({ noteId: String(note.uuid), token })));
+        }
+        continue;
+      }
       const keyName = table.schema.primKey.name; // "id" | "date" | "key" | ...
+      if (rows.some((row) => row[keyName] === undefined || row[keyName] === null)) {
+        throw new Error(`Invalid backup: ${table.name} contains a record without ${keyName}.`);
+      }
       const existing = new Set((await table.toArray()).map((r) => (r as Record<string, unknown>)[keyName]));
       await table.bulkPut(rows.filter((r) => !existing.has(r[keyName])));
     }
@@ -180,15 +249,27 @@ export async function mergeBackup(dto: BackupDto): Promise<void> {
 }
 
 /** Replace = wipe + restore, after writing a safety snapshot (S25). */
-export async function replaceBackup(dto: BackupDto): Promise<BackupDto> {
-  const safety = await exportBackup();
+export async function replaceBackup(dto: BackupDto): Promise<void> {
+  validateBackupDto(dto);
+  const backupTables = [
+    db.plans, db.planBlocks, db.planBlockLogs, db.planLabs, db.planMilestones, db.planTopics, db.planPhases,
+    db.planTracks, db.planRuns, db.goals, db.keyResults, db.habits, db.habitLogs, db.tasks,
+    db.journalEntries, db.notes, db.trackers, db.trackerEntries, db.pages, db.pageWidgets,
+    db.parkedIdeas, db.reminders, db.focusSessions, db.streakDays, db.streakSettings,
+    db.reviews, db.settings, db.practiceProfiles, db.practiceLogs, db.readingList, db.bountyReports,
+  ];
+  const { tokenize } = await import("./fts.js");
   await db.transaction("rw", db.tables, async () => {
-    for (const table of db.tables) {
+    for (const table of backupTables) {
       await table.clear();
     }
+    await mergeBackup(dto);
+    await db.noteFts.clear();
+    const indexRows = (await db.notes.toArray()).flatMap((note) =>
+      tokenize(`${note.title} ${note.body}`).map((token) => ({ noteId: note.uuid, token })),
+    );
+    if (indexRows.length) await db.noteFts.bulkAdd(indexRows);
   });
-  await mergeBackup(dto);
-  return safety;
 }
 
 /** Safety snapshot object for localStorage-less persistence decisions. */
@@ -214,10 +295,14 @@ export function downloadCsv(filename: string, rows: Record<string, unknown>[]): 
 
 export function triggerDownload(filename: string, blob: Blob): void {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob);
+  a.href = url;
   a.download = filename;
+  a.style.display = "none";
+  document.body.append(a);
   a.click();
-  URL.revokeObjectURL(a.href);
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // b64 re-exports kept for the encrypted dialog strength meter

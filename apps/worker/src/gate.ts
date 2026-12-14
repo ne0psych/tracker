@@ -33,6 +33,8 @@
 
 import type { Context, Next } from "hono";
 import type { AppEnv } from "./env.js";
+import { consumeRateLimit } from "./rate-limit.js";
+import { readFormObject, readJsonObject } from "./request.js";
 
 const COOKIE_NAME = "ne0_session";
 const THIRTY_DAYS_MS = 30 * 24 * 3600 * 1000;
@@ -61,9 +63,38 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+const PASSPHRASE_ITERATIONS = 600_000;
+const LEGACY_HASH_PREFIX = "pbkdf2-sha256$";
+
 async function hashPassphrase(passphrase: string, salt: string): Promise<string> {
-  const a = await sha256Hex(`ne0:${salt}:${passphrase}`);
-  return sha256Hex(`${a}:${salt}`);
+  const key = await crypto.subtle.importKey("raw", te.encode(passphrase), "PBKDF2", false, ["deriveBits"]);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: te.encode(salt), iterations: PASSPHRASE_ITERATIONS },
+    key,
+    256,
+  ));
+  return `${LEGACY_HASH_PREFIX}${PASSPHRASE_ITERATIONS}$${[...bits].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+async function verifyPassphrase(passphrase: string, salt: string, stored: string): Promise<{ ok: boolean; legacy: boolean }> {
+  if (!stored.startsWith(LEGACY_HASH_PREFIX)) {
+    const inner = await sha256Hex(`ne0:${salt}:${passphrase}`);
+    const legacy = await sha256Hex(`${inner}:${salt}`);
+    return { ok: safeEqual(legacy, stored), legacy: true };
+  }
+  const [, rawIterations, expected] = stored.split("$");
+  const iterations = Number(rawIterations);
+  if (!Number.isSafeInteger(iterations) || iterations < 100_000 || iterations > 1_000_000 || !/^[0-9a-f]{64}$/i.test(expected ?? "")) {
+    return { ok: false, legacy: false };
+  }
+  const key = await crypto.subtle.importKey("raw", te.encode(passphrase), "PBKDF2", false, ["deriveBits"]);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: te.encode(salt), iterations },
+    key,
+    256,
+  ));
+  const actual = [...bits].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return { ok: safeEqual(actual, expected ?? ""), legacy: false };
 }
 
 function randomHex(n: number): string {
@@ -114,11 +145,7 @@ async function identityByUserId(db: D1Database, userId: string): Promise<Identit
 
 async function rateLimited(c: Context<AppEnv>, bucket: string, limit: number): Promise<boolean> {
   const ip = c.req.header("CF-Connecting-IP") ?? "unknown";
-  const key = `srl:${bucket}:${ip}:${Math.floor(Date.now() / 3_600_000)}`;
-  const current = Number((await c.env.RATE_LIMIT.get(key)) ?? "0");
-  if (current >= limit) return true;
-  await c.env.RATE_LIMIT.put(key, String(current + 1), { expirationTtl: 3600 });
-  return false;
+  return consumeRateLimit(c.env.DB, `gate:${bucket}:${ip}`, limit);
 }
 
 interface AuthedSession { row: SessionRow; role: string; name: string }
@@ -153,18 +180,15 @@ async function createSession(c: Context<AppEnv>, userId: string): Promise<string
   const secret = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const device = (c.req.header("User-Agent") ?? "Unknown device").slice(0, 80);
   const now = Date.now();
-  const sessions = await c.env.DB.prepare(
-    "SELECT id FROM gate_sessions WHERE user_id = ? ORDER BY last_seen ASC",
-  ).bind(userId).all<{ id: string }>();
-  const overflow = (sessions.results?.length ?? 0) + 1 - MAX_SESSIONS_PER_USER;
-  if (overflow > 0) {
-    for (const v of (sessions.results ?? []).slice(0, overflow)) {
-      await c.env.DB.prepare("DELETE FROM gate_sessions WHERE id = ?").bind(v.id).run();
-    }
-  }
-  await c.env.DB.prepare(
-    "INSERT INTO gate_sessions (id, token_hash, device, user_id, created_at, last_seen, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  ).bind(id, await sha256Hex(secret), device, userId, now, now, now + THIRTY_DAYS_MS).run();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "DELETE FROM gate_sessions WHERE user_id = ? AND id NOT IN " +
+      "(SELECT id FROM gate_sessions WHERE user_id = ? ORDER BY last_seen DESC, created_at DESC LIMIT ?)",
+    ).bind(userId, userId, MAX_SESSIONS_PER_USER - 1),
+    c.env.DB.prepare(
+      "INSERT INTO gate_sessions (id, token_hash, device, user_id, created_at, last_seen, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(id, await sha256Hex(secret), device, userId, now, now, now + THIRTY_DAYS_MS),
+  ]);
   return cookieHeader(id, secret);
 }
 
@@ -275,11 +299,28 @@ async function json(c: Context<AppEnv>, body: unknown, status = 200): Promise<Re
   });
 }
 
+async function readGateBody(c: Context<AppEnv>): Promise<Record<string, unknown> | null> {
+  const contentType = c.req.header("Content-Type") ?? "";
+  return contentType.toLowerCase().includes("json")
+    ? readJsonObject<Record<string, unknown>>(c.req.raw)
+    : readFormObject(c.req.raw);
+}
+
+function isSameOriginMutation(c: Context<AppEnv>): boolean {
+  const origin = c.req.header("Origin");
+  if (origin) {
+    try { return new URL(origin).origin === new URL(c.req.url).origin; } catch { return false; }
+  }
+  return c.req.header("Sec-Fetch-Site") !== "cross-site";
+}
+
 export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | undefined> {
   const recoveryKey = c.env.ACCESS_PASSPHRASE;
   if (!recoveryKey) {
-    await next();
-    return undefined;
+    return new Response("Private access is not configured.", {
+      status: 503,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    });
   }
 
   const url = new URL(c.req.url);
@@ -306,14 +347,8 @@ export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | u
     if (await rateLimited(c, "setup", 5)) return json(c, { error: "rate_limited" }, 429);
     const identities = await allIdentities(c.env.DB);
     if (identities.length > 0) return json(c, { error: "already_setup" }, 409);
-    let body: { recoveryKey?: string; name?: string; passphrase?: string; confirm?: string };
-    try {
-      body = (c.req.header("Content-Type") ?? "").includes("json")
-        ? await c.req.json()
-        : (await c.req.parseBody()) as never;
-    } catch {
-      return json(c, { error: "bad_request" }, 400);
-    }
+    const body = await readGateBody(c) as { recoveryKey?: unknown; name?: unknown; passphrase?: unknown; confirm?: unknown } | null;
+    if (!body) return json(c, { error: "bad_request" }, 400);
     const recovery = typeof body.recoveryKey === "string" ? body.recoveryKey : "";
     const name = (typeof body.name === "string" ? body.name : "").trim();
     const passphrase = typeof body.passphrase === "string" ? body.passphrase : "";
@@ -327,9 +362,11 @@ export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | u
     if (passphrase !== confirm) return json(c, { error: "passphrase_mismatch" }, 400);
 
     const salt = randomHex(16);
-    await c.env.DB.prepare(
-      "INSERT INTO gate_identity (id, user_id, name, role, pass_hash, salt, created_at) VALUES (?, 'owner', ?, 'owner', ?, ?, ?)",
-    ).bind(`owner-${Date.now()}`, name, await hashPassphrase(passphrase, salt), salt, Date.now()).run();
+    const created = await c.env.DB.prepare(
+      "INSERT INTO gate_identity (id, user_id, name, role, pass_hash, salt, created_at) " +
+      "SELECT ?, 'owner', ?, 'owner', ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM gate_identity)",
+    ).bind(`owner-${randomHex(12)}`, name, await hashPassphrase(passphrase, salt), salt, Date.now()).run();
+    if ((created.meta.changes ?? 0) !== 1) return json(c, { error: "already_setup" }, 409);
     const cookie = await createSession(c, "owner");
     return new Response(null, {
       status: 303,
@@ -339,14 +376,8 @@ export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | u
 
   if (path === "/__gate/invite-setup" && method === "POST") {
     if (await rateLimited(c, "invite-setup", 5)) return json(c, { error: "rate_limited" }, 429);
-    let body: { code?: string; name?: string; passphrase?: string; confirm?: string };
-    try {
-      body = (c.req.header("Content-Type") ?? "").includes("json")
-        ? await c.req.json()
-        : (await c.req.parseBody()) as never;
-    } catch {
-      return json(c, { error: "bad_request" }, 400);
-    }
+    const body = await readGateBody(c) as { code?: unknown; name?: unknown; passphrase?: unknown; confirm?: unknown } | null;
+    if (!body) return json(c, { error: "bad_request" }, 400);
     const code = (typeof body.code === "string" ? body.code : "").trim();
     const name = (typeof body.name === "string" ? body.name : "").trim();
     const passphrase = typeof body.passphrase === "string" ? body.passphrase : "";
@@ -366,10 +397,20 @@ export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | u
 
     const userId = `u-${randomHex(6)}`;
     const salt = randomHex(16);
-    await c.env.DB.prepare(
-      "INSERT INTO gate_identity (id, user_id, name, role, pass_hash, salt, created_at) VALUES (?, ?, ?, 'member', ?, ?, ?)",
-    ).bind(userId, userId, name, await hashPassphrase(passphrase, salt), salt, Date.now()).run();
-    await c.env.DB.prepare("UPDATE gate_invites SET used_by = ? WHERE code = ?").bind(userId, code).run();
+    const claimed = await c.env.DB.batch([
+      c.env.DB.prepare(
+        "UPDATE gate_invites SET used_by = ? WHERE code = ? AND used_by IS NULL AND expires_at >= ? " +
+        "AND (SELECT COUNT(*) FROM gate_identity) < ?",
+      ).bind(userId, code, Date.now(), MAX_MEMBERS + 1),
+      c.env.DB.prepare(
+        "INSERT INTO gate_identity (id, user_id, name, role, pass_hash, salt, created_at) " +
+        "SELECT ?, ?, ?, 'member', ?, ?, ? WHERE EXISTS " +
+        "(SELECT 1 FROM gate_invites WHERE code = ? AND used_by = ?) AND (SELECT COUNT(*) FROM gate_identity) < ?",
+      ).bind(userId, userId, name, await hashPassphrase(passphrase, salt), salt, Date.now(), code, userId, MAX_MEMBERS + 1),
+    ]);
+    if ((claimed[0]?.meta.changes ?? 0) !== 1 || (claimed[1]?.meta.changes ?? 0) !== 1) {
+      return json(c, { error: "bad_invite_or_member_limit" }, 403);
+    }
     const cookie = await createSession(c, userId);
     return new Response(null, {
       status: 303,
@@ -379,21 +420,18 @@ export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | u
 
   if (path === "/__gate/login" && method === "POST") {
     if (await rateLimited(c, "login", 10)) return json(c, { error: "rate_limited" }, 429);
-    let passphrase = "";
-    try {
-      if ((c.req.header("Content-Type") ?? "").includes("json")) {
-        const body = await c.req.json() as { passphrase?: string };
-        passphrase = body.passphrase ?? "";
-      } else {
-        const form = await c.req.parseBody();
-        passphrase = typeof form.passphrase === "string" ? form.passphrase : "";
-      }
-    } catch { /* empty body */ }
+    const body = await readGateBody(c) as { passphrase?: unknown } | null;
+    const passphrase = typeof body?.passphrase === "string" ? body.passphrase : "";
 
     let matchedUser: string | null = null;
+    let legacyUpgrade: { userId: string; oldHash: string; passphrase: string } | null = null;
     for (const identity of await allIdentities(c.env.DB)) {
-      if (safeEqual(await hashPassphrase(passphrase, identity.salt), identity.pass_hash)) {
+      const verified = await verifyPassphrase(passphrase, identity.salt, identity.pass_hash);
+      if (verified.ok) {
         matchedUser = identity.user_id;
+        if (verified.legacy) {
+          legacyUpgrade = { userId: identity.user_id, oldHash: identity.pass_hash, passphrase };
+        }
         break;
       }
     }
@@ -405,16 +443,32 @@ export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | u
       return json(c, { error: "bad_passphrase" }, 403);
     }
     const cookie = await createSession(c, matchedUser);
-    if ((c.req.header("Content-Type") ?? "").includes("json")) {
-      return new Response(JSON.stringify({ ok: true, userId: matchedUser }), {
+    const response = (c.req.header("Content-Type") ?? "").includes("json")
+      ? new Response(JSON.stringify({ ok: true, userId: matchedUser }), {
         status: 200,
         headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Set-Cookie": cookie },
+      })
+      : new Response(null, {
+        status: 303,
+        headers: { Location: "/", "Set-Cookie": cookie, "Cache-Control": "no-store" },
       });
+
+    if (legacyUpgrade) {
+      const { userId, oldHash, passphrase: verifiedPassphrase } = legacyUpgrade;
+      c.executionCtx.waitUntil((async () => {
+        const salt = randomHex(16);
+        const passHash = await hashPassphrase(verifiedPassphrase, salt);
+        await c.env.DB.prepare(
+          "UPDATE gate_identity SET pass_hash = ?, salt = ? WHERE user_id = ? AND pass_hash = ?",
+        ).bind(passHash, salt, userId, oldHash).run();
+      })().catch((error: unknown) => {
+        console.error("Legacy passphrase hash upgrade failed", {
+          name: error instanceof Error ? error.name : "UnknownError",
+        });
+      }));
     }
-    return new Response(null, {
-      status: 303,
-      headers: { Location: "/", "Set-Cookie": cookie, "Cache-Control": "no-store" },
-    });
+
+    return response;
   }
 
   // Everything below requires a valid session.
@@ -430,6 +484,10 @@ export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | u
   const isOwner = auth.role === "owner";
   c.set("userId", userId);
   c.set("role", auth.role);
+
+  if (["POST", "PUT", "DELETE"].includes(method) && !isSameOriginMutation(c)) {
+    return json(c, { error: "cross_origin_request" }, 403);
+  }
 
   // Bounty module is owner-only, server-side too.
   if (!isOwner && path.startsWith("/v1/bounty")) {
@@ -455,7 +513,8 @@ export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | u
   }
 
   if (path === "/__gate/revoke" && method === "POST") {
-    const body = await c.req.json() as { id?: string };
+    const body = await readJsonObject<{ id?: unknown }>(c.req.raw);
+    if (!body) return json(c, { error: "bad_request" }, 400);
     if (typeof body.id === "string" && body.id !== auth.row.id) {
       await c.env.DB.prepare("DELETE FROM gate_sessions WHERE id = ? AND user_id = ?").bind(body.id, userId).run();
     }
@@ -464,15 +523,21 @@ export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | u
 
   if (path === "/__gate/change" && method === "POST") {
     if (await rateLimited(c, "change", 5)) return json(c, { error: "rate_limited" }, 429);
-    const body = await c.req.json() as { passphrase?: string; confirm?: string };
+    const body = await readJsonObject<{ passphrase?: unknown; confirm?: unknown }>(c.req.raw);
+    if (!body) return json(c, { error: "bad_request" }, 400);
     const passphrase = typeof body.passphrase === "string" ? body.passphrase : "";
     const confirm = typeof body.confirm === "string" ? body.confirm : "";
     if (passphrase.length < 8) return json(c, { error: "passphrase_too_short" }, 400);
     if (passphrase !== confirm) return json(c, { error: "passphrase_mismatch" }, 400);
     const identity = await identityByUserId(c.env.DB, userId);
     if (!identity) return json(c, { error: "no_identity" }, 409);
-    await c.env.DB.prepare("UPDATE gate_identity SET pass_hash = ? WHERE user_id = ?")
-      .bind(await hashPassphrase(passphrase, identity.salt), userId).run();
+    const salt = randomHex(16);
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE gate_identity SET pass_hash = ?, salt = ? WHERE user_id = ?")
+        .bind(await hashPassphrase(passphrase, salt), salt, userId),
+      c.env.DB.prepare("DELETE FROM gate_sessions WHERE user_id = ? AND id <> ?").bind(userId, auth.row.id),
+      c.env.DB.prepare("DELETE FROM sync_tokens WHERE user_id = ?").bind(userId),
+    ]);
     return json(c, { ok: true });
   }
 
@@ -509,7 +574,8 @@ export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | u
   }
 
   if (path === "/__gate/invites/remove" && method === "POST") {
-    const body = await c.req.json() as { code?: string };
+    const body = await readJsonObject<{ code?: unknown }>(c.req.raw);
+    if (!body) return json(c, { error: "bad_request" }, 400);
     if (typeof body.code === "string") {
       await c.env.DB.prepare("DELETE FROM gate_invites WHERE code = ?").bind(body.code).run();
     }
@@ -517,19 +583,25 @@ export async function gate(c: Context<AppEnv>, next: Next): Promise<Response | u
   }
 
   if (path === "/__gate/members/remove" && method === "POST") {
-    const body = await c.req.json() as { userId?: string };
+    const body = await readJsonObject<{ userId?: unknown }>(c.req.raw);
+    if (!body) return json(c, { error: "bad_request" }, 400);
     const target = typeof body.userId === "string" ? body.userId : "";
     if (!target || target === userId) return json(c, { error: "bad_target" }, 400);
     const targetIdentity = await identityByUserId(c.env.DB, target);
     if (!targetIdentity || targetIdentity.role === "owner") return json(c, { error: "bad_target" }, 400);
-    await c.env.DB.prepare("DELETE FROM gate_identity WHERE user_id = ?").bind(target).run();
-    await c.env.DB.prepare("DELETE FROM gate_sessions WHERE user_id = ?").bind(target).run();
-    await c.env.DB.prepare("DELETE FROM sync_tokens WHERE user_id = ?").bind(target).run();
     const blobs = await c.env.DB.prepare("SELECT device_id FROM sync_blobs WHERE user_id = ?").bind(target).all<{ device_id: string }>();
-    for (const b of blobs.results ?? []) {
-      await c.env.BLOBS.delete(`blobs/${b.device_id}`);
-    }
-    await c.env.DB.prepare("DELETE FROM sync_blobs WHERE user_id = ?").bind(target).run();
+    await Promise.all((blobs.results ?? []).flatMap((b) => [
+      c.env.BLOBS.delete(`blobs/${target}/${b.device_id}`),
+      c.env.BLOBS.delete(`blobs/${b.device_id}`),
+    ]));
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM gate_identity WHERE user_id = ?").bind(target),
+      c.env.DB.prepare("DELETE FROM gate_sessions WHERE user_id = ?").bind(target),
+      c.env.DB.prepare("DELETE FROM sync_tokens WHERE user_id = ?").bind(target),
+      c.env.DB.prepare("DELETE FROM sync_keys WHERE user_id = ?").bind(target),
+      c.env.DB.prepare("DELETE FROM sync_key_envelopes WHERE user_id = ?").bind(target),
+      c.env.DB.prepare("DELETE FROM sync_blobs WHERE user_id = ?").bind(target),
+    ]);
     return json(c, { ok: true });
   }
 

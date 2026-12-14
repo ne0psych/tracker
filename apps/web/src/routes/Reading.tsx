@@ -15,6 +15,7 @@ import { Segmented } from "../ui/tabs.js";
 import { Sheet } from "../ui/sheet.js";
 import { cn } from "../lib/utils.js";
 import { touchSync } from "../data/sync.js";
+import { useSyncRefresh } from "../data/use-sync-refresh.js";
 
 const FILTERS = ["All", "Unread", "Reading", "Read"] as const;
 
@@ -43,8 +44,9 @@ export default function Reading(): JSX.Element {
   }, []);
 
   useEffect(() => {
-    refresh().catch(() => {});
+    refresh().catch(() => window.dispatchEvent(new Event('ne0:app-error')));
   }, [refresh]);
+  useSyncRefresh(refresh);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -118,17 +120,17 @@ export default function Reading(): JSX.Element {
           {visible.map((i) => (
             <Card key={i.id} className={cn(i.status === "read" && "opacity-60")}>
               <CardContent className="p-4">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <a href={i.url} target="_blank" rel="noopener noreferrer" className="truncate text-sm font-semibold hover:text-primary" >
+                      <a href={i.url} target="_blank" rel="noopener noreferrer" className="min-w-0 break-words text-sm font-semibold leading-5 hover:text-primary">
                         {i.title}
                       </a>
-                      <Badge variant={i.status === "read" ? "success" : i.status === "reading" ? "info" : "default"}>
+                      <Badge className="shrink-0" variant={i.status === "read" ? "success" : i.status === "reading" ? "info" : "default"}>
                         {i.status}
                       </Badge>
                     </div>
-                    <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{i.url}</p>
+                    <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">{i.url}</p>
                     {i.notes && <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{i.notes}</p>}
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       {i.source && <Badge variant="outline">{i.source}</Badge>}
@@ -141,11 +143,11 @@ export default function Reading(): JSX.Element {
                       </span>
                     </div>
                   </div>
-                  <div className="flex shrink-0 flex-col gap-1.5">
+                  <div className="flex max-w-full flex-wrap items-center gap-1.5 sm:shrink-0 sm:flex-col sm:items-stretch">
                     <a href={i.url} target="_blank" rel="noopener noreferrer">
                       <Button variant="secondary" size="sm"><ExternalLink className="size-3.5" /> Open</Button>
                     </a>
-                    <div className="flex gap-1.5">
+                    <div className="flex flex-wrap gap-1.5">
                       {i.status !== "reading" && i.status !== "read" && (
                         <Button variant="outline" size="sm" onClick={() => setStatus(i, "reading")}>Reading</Button>
                       )}
@@ -179,7 +181,7 @@ export default function Reading(): JSX.Element {
             <Field label="Title" error={err ?? undefined}>
               <Input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
             </Field>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Source (site/publication)">
                 <Input value={draft.source} onChange={(e) => setDraft({ ...draft, source: e.target.value })} placeholder="blog, newsletter…" />
               </Field>
@@ -188,7 +190,7 @@ export default function Reading(): JSX.Element {
               </Field>
             </div>
             <Field label="Notes (optional)"><Textarea rows={2} value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} /></Field>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Button variant="secondary" onClick={() => setDraft(null)}>Cancel</Button>
               <Button onClick={save} disabled={!draft.title.trim()}>{draft.id ? "Save changes" : "Add to list"}</Button>
             </div>

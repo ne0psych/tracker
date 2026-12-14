@@ -5,7 +5,7 @@
  */
 
 import { create } from "zustand";
-import { createVaultBlob, MIN_PASSPHRASE_LENGTH, testKdf, unlockVaultBlob, type WrappedDek } from "@ne0/crypto";
+import { createVaultBlob, MIN_PASSPHRASE_LENGTH, openText, sealText, testKdf, unlockVaultBlob, type WrappedDek } from "@ne0/crypto";
 import { db } from "../db/db.js";
 
 interface VaultState {
@@ -29,7 +29,9 @@ export const useVault = create<VaultState>((set, get) => ({
   ready: false,
   autoLockAfter: 300,
   init: async () => {
+    if (get().ready) return;
     const row = await db.meta.get("vaultBlob");
+    if (get().ready) return;
     set({ hasBlob: row !== undefined, ready: true });
   },
   setup: async (passphrase) => {
@@ -59,7 +61,6 @@ export const useVault = create<VaultState>((set, get) => ({
     const ok = await get().unlock(old);
     if (!ok) return false;
     const oldDek = get().dek!;
-    const { openText, sealText } = await import("@ne0/crypto");
     // Re-seal every vault-encrypted credential under the new passphrase's DEK.
     const accounts = await db.bountyAccounts.toArray();
     const plaintexts: { platform: string; plain: string | null }[] = [];

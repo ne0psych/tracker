@@ -113,10 +113,10 @@ export function MembersCard(): JSX.Element {
 
         <div className="overflow-hidden rounded-xl border border-border">
           {members.map((m) => (
-            <div key={m.userId} className="flex items-center justify-between gap-3 border-b border-border px-3 py-2.5 last:border-0">
+            <div key={m.userId} className="flex items-start justify-between gap-3 border-b border-border px-3 py-3 last:border-0 sm:items-center">
               <div className="min-w-0">
-                <p className="flex items-center gap-2 truncate text-sm font-medium">
-                  {m.name}
+                <p className="flex flex-wrap items-center gap-1.5 break-words text-sm font-medium">
+                  <span className="min-w-0">{m.name}</span>
                   {m.role === "owner" ? <Badge variant="primary">owner</Badge> : <Badge variant="outline">member</Badge>}
                   {m.isSelf && <Badge variant="success">you</Badge>}
                 </p>

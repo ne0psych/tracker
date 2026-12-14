@@ -5,6 +5,7 @@
  */
 
 import { create } from "zustand";
+import { disableSync } from "../data/sync.js";
 
 export interface DeviceSession {
   id: string;
@@ -47,6 +48,7 @@ export const useIdentity = create<IdentityState>((set) => ({
     }
   },
   logout: async () => {
+    await disableSync().catch(() => {});
     await fetch("/__gate/logout", { method: "POST" }).catch(() => {});
     set({ name: null, role: null, userId: null, sessions: null });
     window.location.href = "/__gate";
